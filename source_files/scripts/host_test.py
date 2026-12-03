@@ -2,7 +2,7 @@
 ----------------------------------------------------------------------------------
 -- Script Name:     host_test.py
 -- Author:          Imran
--- Last Modified:   13 November 2026
+-- Last Modified:   03 December 2026
 --
 -- Description:     Host PC Simulator for the Space MRI Hardware Accelerator.
 --                  Interfaces with the FPGA via UART (115200 8N2) to send
@@ -19,7 +19,7 @@ import time
 import sys
 
 # System Configurations
-COM_PORT     = 'COM5'      
+COM_PORT     = 'COM9'      
 BAUD_RATE    = 115200
 READ_TIMEOUT = 2           # Serial read timeout in seconds for link failure detection
 POLY         = 0x07        # CRC-8-ATM polynomial (x^8 + x^2 + x + 1)
@@ -69,12 +69,19 @@ def calculate_crc8(data: bytes) -> int:
 def init_serial_port(port: str, baud: int) -> serial.Serial:
     """Initialises and returns the serial port connection."""
     try:
-        # stopbits=2 matches the UART_STOP_BITS package constant
-        ser = serial.Serial(port, baud, stopbits=serial.STOPBITS_TWO, timeout=READ_TIMEOUT)
+        ser = serial.Serial(
+            port,
+            baud,
+            stopbits=serial.STOPBITS_TWO,
+            timeout=READ_TIMEOUT,
+            write_timeout=2
+        )
+        ser.dtr = True  # Required by RP2040 TinyUSB CDC on Windows
+        time.sleep(0.05)
         print(f"Successfully opened {port} at {baud} 8N2.")
         return ser
-    except serial.SerialException:
-        print(f"Error: Could not open {port}. Check Device Manager / /dev/ttyUSB*.")
+    except serial.SerialException as e:
+        print(f"Error opening {port}: {e}")
         sys.exit(1)
 
 
@@ -166,8 +173,9 @@ def process_packet(ser: serial.Serial, tx_packet: bytes, coords: tuple[float, fl
             # Decode the 6 sfixed(3 downto -4) joint angles if no error flags are active
             if (rx_header & 0x07) == 0:
                 joints = [sfixed8_to_float(b) for b in result_bytes]
-                joint_str = ", ".join([f"J{i}: {val:+.4f} rad" for i, val in enumerate(joints)])
-                print(f"Joint Angles   : {joint_str}\n")
+                print(f"Joint Angles   : J0: {joints[0]:+7.4f} rad    J1: {joints[1]:+7.4f} rad")
+                print(f"                 J2: {joints[2]:+7.4f} rad    J3: {joints[3]:+7.4f} rad")
+                print(f"                 J4: {joints[4]:+7.4f} rad    J5: {joints[5]:+7.4f} rad\n")
             else:
                 print("Joint Angles   : [ABORTED DUE TO HARDWARE ERROR]\n")
         else:
@@ -221,8 +229,8 @@ def main():
             execute_with_retry(ser, tx_packet)
         elif user_input.lower() == '!err_c':
             print("\nSending valid ACC command with corrupted FCS to trigger FLAG_ERR_CRC bounceback...")
-            tx_packet = create_packet(CMD_ACC, (1.0, 1.0, 1.0), force_bad_crc=True)
-            execute_with_retry(ser, tx_packet, (1.0, 1.0, 1.0))
+            tx_packet = create_packet(CMD_ACC, (1.25, -0.5, 2.0), force_bad_crc=True)
+            execute_with_retry(ser, tx_packet, (1.25, -0.5, 2.0))
         elif user_input != "":
             parts = user_input.replace(',', ' ').split()
             if len(parts) == 3:

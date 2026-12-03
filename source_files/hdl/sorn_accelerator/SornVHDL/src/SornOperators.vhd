@@ -156,89 +156,89 @@ package body SornOperators is
 	constant ABS_TABLE:  sorn_list_t  := abs_list_generator;
 
 	function "+"(A: Sorn_t; B: Sorn_t) return Sorn_t is
-		variable result: Sorn_t := EMPTY_SORN;
+		variable result: SornVector_t := (others => '0');
 	begin
 		for i in 0 to A.bits'length-1 loop
 			for j in 0 to B.bits'length-1 loop
 				if A.bits(i) = '1' and B.bits(j) = '1' then
-					result.bits := result.bits or ADD_TABLE(i, j);
+					result := result or ADD_TABLE(i, j);
 				end if;
 			end loop;
 		end loop;
 
-		return result;
+		return (bits => result);
 	end function;
 
 	function "-"(A: Sorn_t; B: Sorn_t) return Sorn_t is
-		variable result: Sorn_t := EMPTY_SORN;
+		variable result: SornVector_t := (others => '0');
 	begin
 		for i in 0 to A.bits'length-1 loop
 			for j in 0 to B.bits'length-1 loop
 				if A.bits(i) = '1' and B.bits(j) = '1' then
-					result.bits := result.bits or SUB_TABLE(i, j);
+					result := result or SUB_TABLE(i, j);
 				end if;
 			end loop;
 		end loop;
 
-		return result;
+		return (bits => result);
 	end function;
 
 	function "*"(A: Sorn_t; B: Sorn_t) return Sorn_t is
-		variable result: Sorn_t := EMPTY_SORN;
+		variable result: SornVector_t := (others => '0');
 	begin
 		for i in 0 to A.bits'length-1 loop
 			for j in 0 to B.bits'length-1 loop
 				if A.bits(i) = '1' and B.bits(j) = '1' then
-					result.bits := result.bits or MUL_TABLE(i, j);
+					result := result or MUL_TABLE(i, j);
 				end if;
 			end loop;
 		end loop;
 
-		return result;
+		return (bits => result);
 	end function;
 
 	function "abs"(A: Sorn_t) return Sorn_t is
-		variable result: Sorn_t := EMPTY_SORN;
+		variable result: SornVector_t := (others => '0');
 	begin
-		result.bits := ABS_TABLE(first_bit_set(A.bits));
-		result.bits := result.bits or ABS_TABLE(last_bit_set(A.bits));
-		return result;
+		result := ABS_TABLE(first_bit_set(A.bits));
+		result := result or ABS_TABLE(last_bit_set(A.bits));
+		return (bits => result);
 	end function;
 
 	function pow2(A: Sorn_t) return Sorn_t is
-		variable result: Sorn_t := EMPTY_SORN;
+		variable result: SornVector_t := (others => '0');
 	begin
 		for i in 0 to A.bits'length-1 loop
 			if A.bits(i) = '1' then
-				result.bits := result.bits or POW2_TABLE(i);
+				result := result or POW2_TABLE(i);
 			end if;
 		end loop;
 
-		return result;
+		return (bits => result);
 	end function;
 
 	function sin(A: Sorn_t) return Sorn_t is
-		variable result: Sorn_t := EMPTY_SORN;
+		variable result: SornVector_t := (others => '0');
 	begin
 		for i in 0 to A.bits'length-1 loop
 			if A.bits(i) = '1' then
-				result.bits := result.bits or SIN_TABLE(i);
+				result := result or SIN_TABLE(i);
 			end if;
 		end loop;
 
-		return result;
+		return (bits => result);
 	end function;
 
 	function cos(A: Sorn_t) return Sorn_t is
-		variable result: Sorn_t := EMPTY_SORN;
+		variable result: SornVector_t := (others => '0');
 	begin
 		for i in 0 to A.bits'length-1 loop
 			if A.bits(i) = '1' then
-				result.bits := result.bits or COS_TABLE(i);
+				result := result or COS_TABLE(i);
 			end if;
 		end loop;
 
-		return result;
+		return (bits => result);
 	end function;
 
 end package body;

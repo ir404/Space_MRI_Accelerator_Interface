@@ -1,0 +1,59 @@
+# Path to standalone Windows GHDL executable
+GHDL = A:/ghdl/bin/ghdl.exe
+
+# Native recursive file discovery (replaces Unix 'find')
+rwildcard = $(foreach d,$(wildcard $(1:=/*)),$(call rwildcard,$d,$2) $(filter $(subst *,%,$2),$d))
+FILES     = $(call rwildcard,source_files/hdl,*.vhdl *.vhd)
+
+BUILD_DIR       = build
+TOP_LEVEL_SYNTH = space_mri_top
+CCF            ?= olimex_space_mri_top.ccf
+GHDL_FLAGS      = -fsynopsys --std=08 -frelaxed --workdir=$(BUILD_DIR)
+
+all: synth_vhdl impl
+
+synth_vhdl:
+	if not exist $(BUILD_DIR) mkdir $(BUILD_DIR)
+	$(GHDL) -i $(GHDL_FLAGS) $(FILES)
+	$(GHDL) -m $(GHDL_FLAGS) $(TOP_LEVEL_SYNTH)
+	$(GHDL) --synth $(GHDL_FLAGS) -gLED_ACTIVE_LOW=true --out=verilog $(TOP_LEVEL_SYNTH) > $(BUILD_DIR)\ghdl_synth.v
+	yosys -v 2 -p "read_verilog $(BUILD_DIR)/ghdl_synth.v; synth_gatemate -top $(TOP_LEVEL_SYNTH) -luttree -nomx8 -vlog $(BUILD_DIR)/synth.v; write_json $(BUILD_DIR)/netlist.json; stat"
+
+impl:
+	nextpnr-himbaechel --device=CCGM1A1 --vopt fpga_mode=speed --vopt time_mode=best --json $(BUILD_DIR)/netlist.json -o ccf=$(CCF) \
+	--router router2 --parallel-refine --report timing.json \
+	--threads 12 -o out=$(BUILD_DIR)/impl.txt \
+	--placer heap \
+	--freq 10 --tmg-ripup
+	gmpack $(BUILD_DIR)/impl.txt $(BUILD_DIR)/config_00.cfg.bit
+
+olimex:
+	$(MAKE) -f Makefile.win all CCF=olimex_space_mri_top.ccf
+
+evb:
+	$(MAKE) -f Makefile.win all CCF=evb.ccf
+
+risa:
+	$(MAKE) -f Makefile.win all CCF=risa.ccf
+
+load-olimex:
+	openFPGALoader $(OFLFLAGS) -b olimex_gatemateevb --verify $(BUILD_DIR)/config_00.cfg.bit
+
+burn-olimex:
+	openFPGALoader $(OFLFLAGS) -b olimex_gatemateevb -f --verify $(BUILD_DIR)/config_00.cfg.bit
+
+load-evb:
+	openFPGALoader $(OFLFLAGS) -b gatemate_evb_spi --verify $(BUILD_DIR)/config_00.cfg.bit
+
+burn-evb:
+	openFPGALoader $(OFLFLAGS) -b gatemate_evb_spi -f --verify $(BUILD_DIR)/config_00.cfg.bit
+
+load-risa:
+	openFPGALoader -c gatemate_pgm --verify $(BUILD_DIR)/config_00.cfg.bit
+
+burn-risa:
+	openFPGALoader -c gatemate_pgm -f --verify $(BUILD_DIR)/config_00.cfg.bit
+
+clean:
+	if exist $(BUILD_DIR) rmdir /s /q $(BUILD_DIR)
+	if exist timing.json del /q timing.json

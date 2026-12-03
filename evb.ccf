@@ -1,0 +1,20 @@
+# Cologne Chip GateMateA1-EVB Constraints for space_mri_top
+
+# 10 MHz Onboard Oscillator
+Net "clk"             Loc = "IO_SB_A8" | SCHMITT_TRIGGER=true;
+
+# Active-Low Reset (SW3 pulls to GND when pressed)
+Net "rst_n"           Loc = "IO_EB_B0" | PULLUP=true;
+
+# Onboard USB-UART (FT2232H Channel B)
+Net "uart_rx_bit"     Loc = "IO_NB_A4";
+Net "uart_tx_bit"     Loc = "IO_NB_A5";
+
+# Status & Diagnostic Output mapped to User LED D1 (Active-Low on EVB)
+Net "baud_locked_out" Loc = "IO_EB_B1"; # D1
+# Optional diagnostic LEDs (uncomment if re-exposed in space_mri_top):
+# Net "frame_err_out"   Loc = "IO_EB_B2"; # D2
+# Net "header_err_out"  Loc = "IO_EB_B3"; # D3
+# Net "crc_error_out"   Loc = "IO_EB_B4"; # D4
+# Net "crc_valid_out"   Loc = "IO_EB_B5"; # D5
+# Net "acc_done_out"    Loc = "IO_EB_B6"; # D6

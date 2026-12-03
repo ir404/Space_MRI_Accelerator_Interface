@@ -1,7 +1,7 @@
 ----------------------------------------------------------------------------------
 -- Module Name:     autobaud_estimator
 -- Author:          Imran
--- Last Modified:   1 September 2026
+-- Last Modified:   02 December 2026
 --
 -- Description: A minimum-pulse auto-baud estimator for UART communication. It 
 --              monitors the serial line for the shortest incoming pulse (using 
@@ -97,8 +97,8 @@ BEGIN
                         IF rx_prev_s = RX_LOW AND rx_sync2_s = RX_HIGH THEN
                             -- Ensure it wasn't a glitch
                             IF timer_v > GLITCH_LIMIT THEN
-                                -- If this pulse is the shorter than the current minimum, make it the new minimum
-                                IF timer_v < min_pulse_v THEN
+                                -- Lock on the first valid pulse, or update if a shorter pulse is seen
+                                IF locked_v = '0' OR timer_v < min_pulse_v THEN
                                     min_pulse_v := timer_v;
                                     locked_v    := '1';
                                 END IF;

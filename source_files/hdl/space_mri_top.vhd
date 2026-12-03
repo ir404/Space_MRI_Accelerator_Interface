@@ -1,12 +1,11 @@
 ----------------------------------------------------------------------------------
 -- Module Name:     space_mri_top
 -- Author:          Imran
--- Last Modified:   21 November 2026
+-- Last Modified:   03 December 2026
 --
 -- Description: Top-level structural wrapper for the Space MRI system.
---              It integrates the UART receiver subsystem, the Host Interface 
---              parser, the SORN hardware accelerator, and the UART transmitter,
---              wiring all data buses and hardware handshaking signals together.
+--              Integrates the UART receiver subsystem, Host Interface parser,
+--              SORN hardware accelerator, and UART transmitter.
 ----------------------------------------------------------------------------------
 
 LIBRARY IEEE;
@@ -17,43 +16,38 @@ USE work.space_mri_pkg.ALL;
 USE work.AcceleratorPKG.ALL;      -- Required for SornFixed_t and AcceleratorError_t
 
 ENTITY space_mri_top IS
+    GENERIC (
+        LED_ACTIVE_LOW  : BOOLEAN := FALSE      -- FALSE for Basys 3, TRUE for Olimex GateMate
+    );
     PORT (
-        clk             : IN STD_LOGIC;
-        rst_n           : IN STD_LOGIC;
+        clk             : IN  STD_LOGIC;
+        rst_n           : IN  STD_LOGIC;        -- Active-low button (SW0 on Basys3 and FPGA_BUT1 on Olimex GateMate)
 
         -- Serial Communication
-        uart_rx_bit     : IN STD_LOGIC;
+        uart_rx_bit     : IN  STD_LOGIC;
         uart_tx_bit     : OUT STD_LOGIC;
 
         -- Status & Diagnostic Flags
-        baud_locked_out : OUT STD_LOGIC;
-        frame_err_out   : OUT STD_LOGIC;
-        header_err_out  : OUT STD_LOGIC;
-        crc_error_out   : OUT STD_LOGIC;
-        crc_valid_out   : OUT STD_LOGIC;
-        acc_done_out    : OUT STD_LOGIC
+        baud_locked_out : OUT STD_LOGIC
     );
 END space_mri_top;
 
 ARCHITECTURE structural OF space_mri_top IS
 
-    -- Clocking Wizard MMCM (100 MHz board oscillator -> 25 MHz system clock)
-    COMPONENT clk_wiz_0
-        PORT (
-            clk_in1  : IN  STD_LOGIC;
-            clk_out1 : OUT STD_LOGIC
-        );
-    END COMPONENT;
+    -- Automatic Power-On Reset (POR) shift register (no async reset so GateMate
+    -- initializes all bits to '0' and holds reset active for 8 cycles after config)
+    SIGNAL por_sr          : STD_LOGIC_VECTOR(7 DOWNTO 0) := (OTHERS => '0');
 
-    -- Derived 25 MHz global system clock
-    SIGNAL sys_clk_25m     : STD_LOGIC;
+    -- Internal combined reset signals
+    SIGNAL rst_n_s         : STD_LOGIC;
+    SIGNAL acc_rst_s       : STD_LOGIC;
 
     -- Signals between UART RX and Host Interface
     SIGNAL rx_data_s       : STD_LOGIC_VECTOR(UART_DATA_BITS-1 DOWNTO 0);
     SIGNAL rx_data_valid_s : STD_LOGIC;
     SIGNAL frame_err_s     : STD_LOGIC;
     SIGNAL baud_locked_s   : STD_LOGIC;
-    
+
     -- Signals between Host Interface and UART TX
     SIGNAL tx_data_s       : STD_LOGIC_VECTOR(UART_DATA_BITS-1 DOWNTO 0);
     SIGNAL tx_en_s         : STD_LOGIC;
@@ -64,16 +58,15 @@ ARCHITECTURE structural OF space_mri_top IS
     SIGNAL acc_data_out_s  : STD_LOGIC_VECTOR(PAYLOAD_BITS-1 DOWNTO 0);
     SIGNAL acc_en_s        : STD_LOGIC;
     SIGNAL acc_done_s      : STD_LOGIC;
-    
+
     -- Dedicated SORN Accelerator Signals (Type Casting & Translation)
-    SIGNAL acc_reset_s     : STD_LOGIC;
     SIGNAL acc_err_s       : STD_LOGIC;
     SIGNAL sorn_err_s      : AcceleratorError_t;
-    
+
     SIGNAL target_x_s      : SornFixed_t;
     SIGNAL target_y_s      : SornFixed_t;
     SIGNAL target_z_s      : SornFixed_t;
-    
+
     SIGNAL j0_s            : SornFixed_t;
     SIGNAL j1_s            : SornFixed_t;
     SIGNAL j2_s            : SornFixed_t;
@@ -86,31 +79,32 @@ ARCHITECTURE structural OF space_mri_top IS
 
     CONSTANT X_MSB : NATURAL := PAYLOAD_BITS - 1;
     CONSTANT X_LSB : NATURAL := PAYLOAD_BITS - COORD_WIDTH;
-    
+
     CONSTANT Y_MSB : NATURAL := X_LSB - 1;
     CONSTANT Y_LSB : NATURAL := Y_MSB - COORD_WIDTH + 1;
-    
+
     CONSTANT Z_MSB : NATURAL := Y_LSB - 1;
     CONSTANT Z_LSB : NATURAL := Z_MSB - COORD_WIDTH + 1;
 
 BEGIN
 
-    -- 0. System Clock Generation (100 MHz -> 25 MHz)
-    clk_gen_inst : clk_wiz_0
-        PORT MAP (
-            clk_in1  => clk,
-            clk_out1 => sys_clk_25m
-        );
+    -- Power-on reset shift register: shifts in '1' after configuration so
+    -- all FSMs and autobaud registers get an automatic reset pulse at startup
+    por_proc : PROCESS (clk)
+    BEGIN
+        IF rising_edge(clk) THEN
+            por_sr <= por_sr(por_sr'high - 1 DOWNTO 0) & '1';
+        END IF;
+    END PROCESS;
 
-    -- Route internal status signals to top-level pins for monitoring
-    baud_locked_out <= baud_locked_s;
-    frame_err_out   <= frame_err_s;
-    acc_done_out    <= acc_done_s;
+    -- Combine external active-low button reset with internal active-low POR
+    rst_n_s   <= rst_n AND por_sr(por_sr'high);
+    acc_rst_s <= NOT rst_n_s;
 
-    -- Hardware Translation Logic for SORN Integration
-    acc_reset_s <= NOT rst_n; -- Translate Active-Low to Active-High for the accelerator
-    
-    -- Convert AcceleratorError_t enum to a single STD_LOGIC bit for the host interface
+    -- Route internal status signals to top-level pins (invert for active-low LED boards)
+    baud_locked_out <= NOT baud_locked_s WHEN LED_ACTIVE_LOW ELSE baud_locked_s;
+
+    -- Convert AcceleratorError_t enum to a single STD_LOGIC bit
     acc_err_s <= '1' WHEN sorn_err_s /= ERR_NONE ELSE '0';
 
     -- Reinterpret STD_LOGIC_VECTOR slices directly as SornFixed_t (3 downto -4)
@@ -118,8 +112,9 @@ BEGIN
     target_y_s <= sfixed(acc_data_in_s(Y_MSB DOWNTO Y_LSB));
     target_z_s <= sfixed(acc_data_in_s(Z_MSB DOWNTO Z_LSB));
 
-    -- Concatenate the 6 computed joint angles back into a single 48-bit STD_LOGIC_VECTOR payload
-    acc_data_out_s <= to_slv(j0_s) & to_slv(j1_s) & to_slv(j2_s) & to_slv(j3_s) & to_slv(j4_s) & to_slv(j5_s);
+    -- Concatenate the 6 computed joint angles back into a 48-bit payload
+    acc_data_out_s <= to_slv(j0_s) & to_slv(j1_s) & to_slv(j2_s) &
+                      to_slv(j3_s) & to_slv(j4_s) & to_slv(j5_s);
 
     -- 1. UART Receiver Subsystem
     uart_rx_inst : ENTITY work.uart_rx_top
@@ -127,8 +122,8 @@ BEGIN
             DATA_WIDTH  => UART_DATA_BITS
         )
         PORT MAP (
-            clk         => sys_clk_25m,
-            rst_n       => rst_n,
+            clk         => clk,
+            rst_n       => rst_n_s,
             uart_rx_bit => uart_rx_bit,
             data        => rx_data_s,
             data_valid  => rx_data_valid_s,
@@ -139,63 +134,62 @@ BEGIN
     -- 2. Host Interface / Packet Parser
     host_interface_inst : ENTITY work.host_interface
         PORT MAP (
-            clk         => sys_clk_25m,
-            rst_n       => rst_n,
-            
+            clk         => clk,
+            rst_n       => rst_n_s,
+
             -- RX routing
             rx_data     => rx_data_s,
             rx_valid    => rx_data_valid_s,
-            
+
             -- TX routing
             tx_ready    => tx_ready_s,
             tx_data     => tx_data_s,
             tx_en       => tx_en_s,
-            
+
             -- Accelerator routing
             acc_data    => acc_data_in_s,
             acc_result  => acc_data_out_s,
             acc_en      => acc_en_s,
             acc_done    => acc_done_s,
             acc_err     => acc_err_s,
-            
+
             -- Diagnostics
-            header_err  => header_err_out,
-            crc_error   => crc_error_out,
-            crc_valid   => crc_valid_out
+            header_err  => OPEN,
+            crc_error   => OPEN,
+            crc_valid   => OPEN
         );
 
-    -- 3. SORN Hardware Accelerator
+    -- 3. SORN Hardware Accelerator (uses active-high reset)
     sorn_acc_inst : ENTITY work.accelerator
         GENERIC MAP (
             LFSR_SIZE => 12,
             NUM_CORES => 1
         )
         PORT MAP (
-            clk       => sys_clk_25m,
-            reset     => acc_reset_s,
-            
+            clk             => clk,
+            reset           => acc_rst_s,
+
             -- Incoming Coordinates
-            target_x  => target_x_s,
-            target_y  => target_y_s,
-            target_z  => target_z_s,
-            start     => acc_en_s,
-            
+            target_x        => target_x_s,
+            target_y        => target_y_s,
+            target_z        => target_z_s,
+            start           => acc_en_s,
+
             -- Outgoing Joint Angles
-            j0_in_rad => j0_s,
-            j1_in_rad => j1_s,
-            j2_in_rad => j2_s,
-            j3_in_rad => j3_s,
-            j4_in_rad => j4_s,
-            j5_in_rad => j5_s,
-            
+            j0_in_rad       => j0_s,
+            j1_in_rad       => j1_s,
+            j2_in_rad       => j2_s,
+            j3_in_rad       => j3_s,
+            j4_in_rad       => j4_s,
+            j5_in_rad       => j5_s,
+
             -- Handshaking and Status
-            busy      => OPEN,          -- Busy flag not required by host_interface
-            valid     => acc_done_s,
-            err       => sorn_err_s,
-            
+            busy            => OPEN,
+            valid           => acc_done_s,
+            err             => sorn_err_s,
             time_in_compute => OPEN
         );
-        
+
     -- 4. UART Transmitter
     uart_tx_inst : ENTITY work.uart_tx
         GENERIC MAP (
@@ -205,8 +199,8 @@ BEGIN
             STOP_BITS  => UART_STOP_BITS
         )
         PORT MAP (
-            clk        => sys_clk_25m,
-            rst_n      => rst_n,
+            clk        => clk,
+            rst_n      => rst_n_s,
             data       => tx_data_s,
             tx_en      => tx_en_s,
             tx_rdy     => tx_ready_s,

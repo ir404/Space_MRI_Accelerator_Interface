@@ -1,41 +1,48 @@
-# SpaceMRI - Hardware Acceleration Interface
+# SpaceMRI - Hardware Accelerator Interface
 
 ## 1. System Description
-This repository contains the VHDL hardware design files and Python simulation software for a high-reliability hardware-in-the-loop (HIL) acceleration interface. Designed for the [SpaceMRI](https://www.haw-hamburg.de/forschung/forschungsprojekte-detail/project/project/show/spacemri/) project, the architecture features a robust UART transceiver pipeline (8N2 configuration), a dynamic autobaud estimator, and a strict Host Interface Controller. The system enforces an 8-byte fixed-length packet protocol with hardware-accelerated CRC-8-ATM validation, a structured telemetry header with diagnostic error flags, and an RX Watchdog to ensure secure, deadlock-free routing of fixed-point spatial coordinates (`sfixed(3 downto -4)`) to the SORN-based Hardware Acceleration Unit.
+This repository contains the VHDL hardware design files, GateMate/Vivado build configurations, and Python simulation software for a high-reliability hardware-in-the-loop (HIL) acceleration interface. Designed for the [SpaceMRI](https://www.haw-hamburg.de/forschung/forschungsprojekte-detail/project/project/show/spacemri/) project, the architecture features a robust UART transceiver pipeline (8N2 configuration), a dynamic autobaud estimator, and a strict Host Interface Controller. The system enforces an 8-byte fixed-length packet protocol with hardware-accelerated CRC-8-ATM validation, a structured telemetry header with diagnostic error flags, an automatic Power-On Reset (POR), and an RX Watchdog to ensure secure, deadlock-free routing of fixed-point spatial coordinates (`sfixed(3 downto -4)`) to the SORN-based Hardware Acceleration Unit across both **Olimex GateMateA1-EVB** (`CCGM1A1`) and **Digilent Basys 3** (`xc7a35tcpg236-1`) targets.
 
 ## 2. Component Overview
 
 ### 2.1 Hardware (VHDL)
 -   **space_mri_pkg.vhd**  
-    Centralises global system constants including baud rate, frame sizing, watchdog timeouts, CRC polynomials, and structured command/error codes to ensure dynamic, single-source-of-truth instantiation across all modules.
+    Centralises global system constants including system clock frequency (10 MHz GateMate / 100 MHz Basys 3), baud rate (115200 bps), frame sizing, watchdog timeouts, CRC polynomials, and structured command/error codes to ensure dynamic, single-source-of-truth instantiation across all modules.
 -   **autobaud_estimator.vhd**  
-    Measures the initial synchronisation byte (`0x55`) to calculate the operational baud period. Monitors for timeouts and framing errors to dynamically drop locks and self-heal the communication line.
+    Measures the initial synchronisation byte (`0x55`) to calculate the operational baud period. Locks on the first valid pulse (or any shorter valid pulse) and monitors for timeouts and framing errors to dynamically drop locks and self-heal the communication line.
 -   **uart_rx.vhd & uart_rx_top.vhd**  
     The 8N2 receiver subsystem. Utilises a bus-idle gatekeeper (waiting 1.5 baud periods) and the estimator's dynamic baud period to safely convert serial input into parallel payloads.
 -   **crc8_atm_core.vhd**  
     A standalone, reusable Galois LFSR IP core for CRC-8-ATM ($x^8 + x^2 + x + 1$). Computes remainder checksums on-the-fly without zero-padding, decoupling mathematical evaluation from the control path.
 -   **host_interface.vhd**  
-    The main packet parser and controller. Enforces a strict 8-byte Big-Endian frame and decodes the structured header (5-bit opcode, 3-bit error flag). Integrates a 5 ms RX Watchdog to prevent FSM deadlocks during mid-packet link failures. Instantiates `crc8_atm_core` to verify incoming packet integrity, triggers the hardware accelerator, monitors accelerator fault flags, and calculates and appends a new 1-byte FCS to the outgoing payload.
--   **sorn_accelerator/ (`accelerator_pkg.vhd` & `accelerator.vhd`)**  
-    External SORN inverse kinematics accelerator IP operating on 8-bit `sfixed(3 downto -4)` fixed-point types (requires VHDL-2008 compilation).
--   **dummy_accelerator.vhd & space_mri_dummy_top.vhd**  
-    Legacy baseline modules implementing a +3 Caesar cipher on the 48-bit payload, retained for isolated UART and FSM regression testing.
+    The main packet parser and controller. Enforces a strict 8-byte Big-Endian frame and decodes the structured header (5-bit opcode, 3-bit error flag). Integrates an RX Watchdog (50 ms at 10 MHz / 5 ms at 100 MHz) to prevent FSM deadlocks during mid-packet link failures. Instantiates `crc8_atm_core` to verify incoming packet integrity, triggers the hardware accelerator, monitors accelerator fault flags, and calculates and appends a new 1-byte FCS to the outgoing payload.
+-   **sorn_accelerator/ (`accelerator.vhd`, `ik_core/`, `lfsr/`, `SornVHDL/`)**  
+    Hardware SORN inverse kinematics accelerator IP operating on 8-bit `sfixed(3 downto -4)` fixed-point types (requires VHDL-2008 compilation). Uses LFSR-driven sampling (`LFSR_SIZE = 12`, 4,096 compute cycles) and SORN interval arithmetic (`SornGlobal.vhd`) to evaluate forward kinematics and return six joint angles in radians.
 -   **uart_tx.vhd**  
     The 8N2 transmitter module. Dynamically slices and transmits data using a strict 1 start bit, 8 data bits, and 2 stop bits protocol.
 -   **space_mri_top.vhd**  
-    The top-level structural wrapper (compiled with VHDL-2008) integrating the transceiver pipeline, host controller, and SORN accelerator. Dynamically slices incoming payload bytes into `sfixed(3 downto -4)` target coordinates, packs the six computed joint angles into the response frame, translates reset/error signals, and maps diagnostic flags to physical board LEDs.
+    The top-level structural wrapper (compiled with VHDL-2008) integrating the transceiver pipeline, host controller, and SORN accelerator. Includes an 8-cycle shift-register Power-On Reset (POR) combined with the external active-low reset button (`rst_n`), dynamically slices incoming payload bytes into `sfixed(3 downto -4)` target coordinates, packs the six computed joint angles into the response frame, and exposes the baud-lock indicator via a board-configurable `LED_ACTIVE_LOW` generic.
 
-### 2.2 Software (Python)
+### 2.2 Software & Verification
 -   **host_test.py**  
-    A `pyserial`-based hardware-in-the-loop simulator. Handles dynamic autobaud calibration (`0x55`), quantises and clamps input $(X, Y, Z)$ target coordinates (in metres) into 8-bit `sfixed(3 downto -4)` bytes, constructs 8-byte command frames, decodes the six returned joint angles (in radians), and performs local CRC-8-ATM verification with automated timeout recovery.
+    A `pyserial`-based hardware-in-the-loop simulator (configured for 115200 8N2 with `DTR` assertion for the Olimex RP2040 TinyUSB CDC bridge on Windows). Handles dynamic autobaud calibration (`0x55`), quantises and clamps input $(X, Y, Z)$ target coordinates (in metres) into 8-bit `sfixed(3 downto -4)` bytes, constructs 8-byte command frames, decodes the six returned joint angles across three aligned rows, and performs local CRC-8-ATM verification with automated timeout recovery.
+-   **TEST_VECTORS.md**  
+    Provides GHDL-verified non-trivial $(X, Y, Z)$ test coordinates, expected 6-byte hex payloads, and expected joint angles for both the 3-bit debug datatype and the full 23-bit production SORN datatype, including a vector exercising the longest winning accelerator data path.
+
+### 2.3 Build System & Board Constraints
+-   **Makefile & Makefile.win**  
+    Automated open-source GateMate synthesis, place-and-route, bitstream packing, and programming flows (`GHDL` → `Yosys synth_gatemate` → `nextpnr-himbaechel` → `gmpack` → `openFPGALoader`) for Linux and Windows. Automatically passes `-gLED_ACTIVE_LOW=true` during GHDL synthesis so status LED behaviour remains consistent across boards without manual RTL edits.
+-   **Board Constraint Files (`olimex_space_mri_top.ccf`, `evb.ccf`, `risa.ccf`, `source_files/xdc/`)**  
+    Pin and I/O attribute mappings for the Olimex GateMateA1-EVB (RP2040 UART bridge on `IO_SA_A6`/`IO_SA_B6`, active-low `FPGA_BUT1` on `IO_SB_B7`, active-low `FPGA_LED1` on `IO_SB_B6`), Cologne Chip GateMate EVB, RISA, and Digilent Basys 3.
 
 ## 3. Technical Specifications
 
 | Parameter | Specification |
 | :--- | :--- |
-| **Target Hardware** | Digilent Basys 3 (`xc7a35tcpg236-1`) |
-| **System Clock** | 100 MHz |
-| **HDL Standard** | VHDL-93 (Interface/UART) & VHDL-2008 (`space_mri_top` & SORN IP) |
+| **Target Hardware** | Olimex GateMateA1-EVB (`CCGM1A1`) / Digilent Basys 3 (`xc7a35tcpg236-1`) |
+| **System Clock** | 10 MHz (GateMate `IO_SB_A8`) / 100 MHz (Basys 3) |
+| **Build Toolchain** | GHDL + Yosys + `nextpnr-himbaechel` + `gmpack` + `openFPGALoader` (GateMate) / Vivado (Basys 3) |
+| **HDL Standard** | VHDL-2008 |
 | **Data Protocol** | 115200 Baud, 8N2 (8 Data, No Parity, 2 Stop) |
 | **Packet Format** | 8-Byte Fixed (Byte 0: Header, Bytes 1–6: Payload, Byte 7: CRC) |
 | **Byte Order** | Big-Endian (MSB First) |
@@ -45,8 +52,9 @@ This repository contains the VHDL hardware design files and Python simulation so
 | **RX Payload Mapping** | Payload Bytes 0–5: Computed Joint Angles $J_0 \dots J_5$ (rad) |
 | **CRC Algorithm** | CRC-8-ATM (Polynomial: `0x07` / $x^8 + x^2 + x + 1$) |
 | **Synchronisation** | `0x55` or `0b01010101` (ASCII `'U'`) |
-| **RX Watchdog Timeout** | 5 ms (500,000 clock cycles at 100 MHz) |
-| **System Reset** | Active-low (Mapped to SW0: HIGH = Run, LOW = Reset) |
+| **RX Watchdog Timeout** | 50 ms (`500,000` clock cycles at 10 MHz; 5 ms at 100 MHz) |
+| **System Reset** | Active-low `rst_n` (`FPGA_BUT1` on `IO_SB_B7` / `SW0` on Basys 3) + 8-cycle automatic POR |
+| **Status LED Polarity** | Configurable via `LED_ACTIVE_LOW` generic (`TRUE` via GateMate Makefile, `FALSE` default for Basys 3) |
 
 ## 4. Command Protocol & Error Handling
 
@@ -68,22 +76,61 @@ If a packet fails integrity checks, contains an unrecognised header, or triggers
 ### 5.1 FSM Byte Misalignment & RX Watchdog
 In asynchronous master-slave telemetry architectures, loss of framing (byte misalignment) can occur during system boot or EMI transients. If the FPGA autobaud estimator calculates its baud rate using a live data packet rather than a `0x55` sync byte, the UART receiver will miss the first several bytes of the transmission. 
 
-Without protection, the `host_interface` FSM would capture the remaining bytes and hang indefinitely in the `GET_PACKET` state waiting for the rest of the frame, cannibalising subsequent retry packets and causing a total link deadlock. To prevent this, a hardware **RX Watchdog** enforces a 5 ms inter-byte timeout. If the host line goes silent mid-packet (e.g., during a host read timeout), the Watchdog trips, flushes the FSM registers, and resets the interface to `IDLE`, guaranteeing a clean slate for the host's automated sync and retry recovery sequence.
+Without protection, the `host_interface` FSM would capture the remaining bytes and hang indefinitely in the `GET_PACKET` state waiting for the rest of the frame, cannibalising subsequent retry packets and causing a total link deadlock. To prevent this, a hardware **RX Watchdog** enforces an inter-byte timeout (50 ms at 10 MHz / 5 ms at 100 MHz). If the host line goes silent mid-packet (e.g., during a host read timeout), the Watchdog trips, flushes the FSM registers, and resets the interface to `IDLE`, guaranteeing a clean slate for the host's automated sync and retry recovery sequence.
 
 ### 5.2 Host-Side Quantisation Contract
 To minimise UART bandwidth overhead and eliminate floating-point conversion logic on the FPGA, the Data Processing Unit (DPU) or host simulator performs fixed-point quantisation prior to transmission. Continuous floating-point coordinates (in metres) are scaled by $2^4 = 16$, rounded to the nearest integer, and saturated to the signed 8-bit bounds (`-128` to `+127`, corresponding to `-8.0 m` to `+7.9375 m`) before packing into the Big-Endian payload.
 
-## 6. Directory Structure
+### 5.3 GateMate Synthesis, Power-On Reset & Cross-Board LED Polarity
+Unlike Vivado on Xilinx FPGAs, the open-source GateMate flow (`ghdl --synth` → `yosys synth_gatemate`) strips power-up `.INIT` values from asynchronous-reset flip-flops and re-encodes FSMs into one-hot registers that power up to all zeros (`000...0`) unless reset is asserted. To guarantee reliable startup immediately after bitstream loading without pressing `FPGA_BUT1`, `space_mri_top.vhd` implements an 8-cycle synchronous Power-On Reset shift register (`por_sr`, with no async reset so GateMate preserves `FF_INIT = 0`) combined with the external active-low button (`rst_n`).
 
-The repository is organised to separate synthesizable logic, external accelerator IP, simulation environments, physical hardware constraints, and host software.
+Similarly, user LEDs are active-high on the Basys 3 and active-low on the Olimex/Cologne Chip GateMate boards. The `LED_ACTIVE_LOW` generic on `space_mri_top` defaults to `FALSE` for Vivado (Basys 3) and is automatically overridden via `-gLED_ACTIVE_LOW=true` in `Makefile` and `Makefile.win`, ensuring the baud-lock LED consistently turns **ON** once locked across all boards.
+
+## 6. Build & Testing (Olimex GateMateA1-EVB)
+
+On Windows (using `Makefile.win` and `olimex_space_mri_top.ccf`):
+```powershell
+make -f Makefile.win olimex        # Synthesise, place & route, and pack bitstream
+make -f Makefile.win load-olimex   # Load bitstream into volatile SRAM
+make -f Makefile.win burn-olimex   # Flash bitstream to SPI flash
+```
+
+On Linux (using `Makefile`):
+```bash
+make olimex
+make load-olimex   # or: make burn-olimex
+```
+
+Once programmed, update `COM_PORT` in `source_files/scripts/host_test.py` to match the RP2040 USB-UART COM port and run:
+```powershell
+python source_files/scripts/host_test.py
+```
+
+Refer to [`TEST_VECTORS.md`](TEST_VECTORS.md) for verified `(X, Y, Z)` test coordinates and expected outputs.
+
+## 7. Directory Structure
+
+The repository is organised to separate synthesizable logic, external accelerator IP, board constraints, build scripts, verification vectors, and host software.
 
 ```text
-Space_MRI/
+Space_MRI_Accelerator_Interface/
+├── Makefile                        # Linux GateMate synthesis & programming flow
+├── Makefile.win                    # Windows GateMate synthesis & programming flow
+├── olimex_space_mri_top.ccf        # Pin constraints for Olimex GateMateA1-EVB
+├── evb.ccf                         # Pin constraints for Cologne Chip GateMate EVB
+├── risa.ccf                        # Pin constraints for RISA GateMate board
+├── TEST_VECTORS.md                 # Verified test coordinates & expected joint angles
+├── diagrams/                       # Structural architecture diagrams
 └── source_files/
     ├── hdl/                  
     │   ├── sorn_accelerator/
+    │   │   ├── accelerator.vhd
     │   │   ├── accelerator_pkg.vhd
-    │   │   └── accelerator.vhd
+    │   │   ├── global_pkg.vhd
+    │   │   ├── top_tb.vhd
+    │   │   ├── ik_core/
+    │   │   ├── lfsr/
+    │   │   └── SornVHDL/
     │   ├── space_mri_pkg.vhd
     │   ├── space_mri_top.vhd
     │   ├── host_interface.vhd
@@ -102,6 +149,6 @@ Space_MRI/
         └── basys3_loopback.xdc
 ```
 
- ## 7. Acknowledgements & Attributions
+## 8. Acknowledgements & Attributions
 
-Developed with assistance from **Google Gemini** for VHDL implementation, scripting and documentation. 
+Developed with assistance from **Google Gemini** for VHDL implementation, scripting and documentation.
