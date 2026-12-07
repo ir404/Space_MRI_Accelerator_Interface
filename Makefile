@@ -11,40 +11,44 @@ TOP_LEVEL = top_test
 TOP_LEVEL_SYNTH = space_mri_top
 
 CCF ?= evb.ccf
+USE_DUMMY_ACC ?= false
 
 PRFLAGS += -ccf gatemate.ccf -cCP +uCIO
 GHDL_FLAGS = -fsynopsys --std=08 -frelaxed --workdir=$(BUILD_DIR) 
 
 all:
   # analyze vhdl
-	make analyze
+	$(MAKE) analyze
 	
   # Synthesize
-	make synth_vhdl
-	make impl
+	$(MAKE) synth_vhdl
+	$(MAKE) impl
 
 analyze:
 	ghdl -i $(GHDL_FLAGS) $(FILES) 
 	ghdl -m -f $(GHDL_FLAGS) $(TOP_LEVEL_SYNTH) 
 
 synth_vhdl: $(VHDL_SRC)
-	yosys -v 2 -m ghdl -p 'ghdl --warn-no-binding -C --workdir=$(BUILD_DIR) -fsynopsys --std=08 -frelaxed -gLED_ACTIVE_LOW=true $(TOP_LEVEL_SYNTH); synth_gatemate -luttree -nomx8 -vlog $(BUILD_DIR)/synth.v; write_json $(BUILD_DIR)/netlist.json; stat'
+	yosys -v 2 -m ghdl -p 'ghdl --warn-no-binding -C --workdir=$(BUILD_DIR) -fsynopsys --std=08 -frelaxed -gLED_ACTIVE_LOW=true -gUSE_DUMMY_ACC=$(USE_DUMMY_ACC) $(TOP_LEVEL_SYNTH); synth_gatemate -luttree -nomx8 -vlog $(BUILD_DIR)/synth.v; write_json $(BUILD_DIR)/netlist.json; stat'
 
 stats: 
-	make analyze
+	$(MAKE) analyze
 
-	yosys -m ghdl -p "ghdl --warn-no-binding -C --workdir=$(BUILD_DIR) -fsynopsys --std=08 -frelaxed -gLED_ACTIVE_LOW=true $(TOP_LEVEL_SYNTH); \
+	yosys -m ghdl -p "ghdl --warn-no-binding -C --workdir=$(BUILD_DIR) -fsynopsys --std=08 -frelaxed -gLED_ACTIVE_LOW=true -gUSE_DUMMY_ACC=$(USE_DUMMY_ACC) $(TOP_LEVEL_SYNTH); \
 	synth_gatemate -noflatten -nomx8 -vlog $(BUILD_DIR)/synth.v; \
 	stat -top $(TOP_LEVEL_SYNTH)"
 
 risa:
-	make all CCF=risa.ccf
+	$(MAKE) all CCF=risa.ccf
 
 evb:
-	make all CCF=evb.ccf
+	$(MAKE) all CCF=evb.ccf
 
 olimex:
-	make all CCF=olimex_space_mri_top.ccf
+	$(MAKE) all CCF=olimex_space_mri_top.ccf
+
+olimex-dummy:
+	$(MAKE) all CCF=olimex_space_mri_top.ccf USE_DUMMY_ACC=true
 
 impl:
 	nextpnr-himbaechel --device=CCGM1A1 --vopt fpga_mode=speed --vopt time_mode=best --json $(BUILD_DIR)/netlist.json -o ccf=$(CCF) \

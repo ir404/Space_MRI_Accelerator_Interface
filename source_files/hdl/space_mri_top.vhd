@@ -17,7 +17,8 @@ USE work.AcceleratorPKG.ALL;      -- Required for SornFixed_t and AcceleratorErr
 
 ENTITY space_mri_top IS
     GENERIC (
-        LED_ACTIVE_LOW  : BOOLEAN := FALSE      -- FALSE for Basys 3, TRUE for Olimex GateMate
+        LED_ACTIVE_LOW  : BOOLEAN := FALSE;     -- FALSE for Basys 3, TRUE for Olimex GateMate
+        USE_DUMMY_ACC   : BOOLEAN := FALSE      -- FALSE for SORN accelerator, TRUE for dummy_accelerator
     );
     PORT (
         clk             : IN  STD_LOGIC;
@@ -159,36 +160,70 @@ BEGIN
             crc_valid   => OPEN
         );
 
-    -- 3. SORN Hardware Accelerator (uses active-high reset)
-    sorn_acc_inst : ENTITY work.accelerator
-        GENERIC MAP (
-            LFSR_SIZE => 12,
-            NUM_CORES => 1
-        )
-        PORT MAP (
-            clk             => clk,
-            reset           => acc_rst_s,
+    -- 3. Hardware Accelerator (uses active-high reset)
+    --    Select between lightweight dummy_accelerator (quick HIL/UART tests)
+    --    and the full SORN inverse kinematics accelerator.
+    acc_gen : IF USE_DUMMY_ACC GENERATE
+        dummy_acc_inst : ENTITY work.dummy_accelerator
+            GENERIC MAP (
+                LFSR_SIZE => 12,
+                NUM_CORES => 1
+            )
+            PORT MAP (
+                clk             => clk,
+                reset           => acc_rst_s,
 
-            -- Incoming Coordinates
-            target_x        => target_x_s,
-            target_y        => target_y_s,
-            target_z        => target_z_s,
-            start           => acc_en_s,
+                -- Incoming Coordinates
+                target_x        => target_x_s,
+                target_y        => target_y_s,
+                target_z        => target_z_s,
+                start           => acc_en_s,
 
-            -- Outgoing Joint Angles
-            j0_in_rad       => j0_s,
-            j1_in_rad       => j1_s,
-            j2_in_rad       => j2_s,
-            j3_in_rad       => j3_s,
-            j4_in_rad       => j4_s,
-            j5_in_rad       => j5_s,
+                -- Outgoing Joint Angles
+                j0_in_rad       => j0_s,
+                j1_in_rad       => j1_s,
+                j2_in_rad       => j2_s,
+                j3_in_rad       => j3_s,
+                j4_in_rad       => j4_s,
+                j5_in_rad       => j5_s,
 
-            -- Handshaking and Status
-            busy            => OPEN,
-            valid           => acc_done_s,
-            err             => sorn_err_s,
-            time_in_compute => OPEN
-        );
+                -- Handshaking and Status
+                busy            => OPEN,
+                valid           => acc_done_s,
+                err             => sorn_err_s,
+                time_in_compute => OPEN
+            );
+    ELSE GENERATE
+        sorn_acc_inst : ENTITY work.accelerator
+            GENERIC MAP (
+                LFSR_SIZE => 12,
+                NUM_CORES => 1
+            )
+            PORT MAP (
+                clk             => clk,
+                reset           => acc_rst_s,
+
+                -- Incoming Coordinates
+                target_x        => target_x_s,
+                target_y        => target_y_s,
+                target_z        => target_z_s,
+                start           => acc_en_s,
+
+                -- Outgoing Joint Angles
+                j0_in_rad       => j0_s,
+                j1_in_rad       => j1_s,
+                j2_in_rad       => j2_s,
+                j3_in_rad       => j3_s,
+                j4_in_rad       => j4_s,
+                j5_in_rad       => j5_s,
+
+                -- Handshaking and Status
+                busy            => OPEN,
+                valid           => acc_done_s,
+                err             => sorn_err_s,
+                time_in_compute => OPEN
+            );
+    END GENERATE acc_gen;
 
     -- 4. UART Transmitter
     uart_tx_inst : ENTITY work.uart_tx

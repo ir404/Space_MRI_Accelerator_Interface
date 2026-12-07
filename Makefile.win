@@ -8,6 +8,7 @@ FILES     = $(call rwildcard,source_files/hdl,*.vhdl *.vhd)
 BUILD_DIR       = build
 TOP_LEVEL_SYNTH = space_mri_top
 CCF            ?= olimex_space_mri_top.ccf
+USE_DUMMY_ACC  ?= false
 GHDL_FLAGS      = -fsynopsys --std=08 -frelaxed --workdir=$(BUILD_DIR)
 
 all: synth_vhdl impl
@@ -16,7 +17,7 @@ synth_vhdl:
 	if not exist $(BUILD_DIR) mkdir $(BUILD_DIR)
 	$(GHDL) -i $(GHDL_FLAGS) $(FILES)
 	$(GHDL) -m $(GHDL_FLAGS) $(TOP_LEVEL_SYNTH)
-	$(GHDL) --synth $(GHDL_FLAGS) -gLED_ACTIVE_LOW=true --out=verilog $(TOP_LEVEL_SYNTH) > $(BUILD_DIR)\ghdl_synth.v
+	$(GHDL) --synth $(GHDL_FLAGS) -gLED_ACTIVE_LOW=true -gUSE_DUMMY_ACC=$(USE_DUMMY_ACC) --out=verilog $(TOP_LEVEL_SYNTH) > $(BUILD_DIR)\ghdl_synth.v
 	yosys -v 2 -p "read_verilog $(BUILD_DIR)/ghdl_synth.v; synth_gatemate -top $(TOP_LEVEL_SYNTH) -luttree -nomx8 -vlog $(BUILD_DIR)/synth.v; write_json $(BUILD_DIR)/netlist.json; stat"
 
 impl:
@@ -29,6 +30,9 @@ impl:
 
 olimex:
 	$(MAKE) -f Makefile.win all CCF=olimex_space_mri_top.ccf
+
+olimex-dummy:
+	$(MAKE) -f Makefile.win all CCF=olimex_space_mri_top.ccf USE_DUMMY_ACC=true
 
 evb:
 	$(MAKE) -f Makefile.win all CCF=evb.ccf

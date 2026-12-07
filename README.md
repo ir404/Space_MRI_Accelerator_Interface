@@ -16,12 +16,12 @@ This repository contains the VHDL hardware design files, GateMate/Vivado build c
     A standalone, reusable Galois LFSR IP core for CRC-8-ATM ($x^8 + x^2 + x + 1$). Computes remainder checksums on-the-fly without zero-padding, decoupling mathematical evaluation from the control path.
 -   **host_interface.vhd**  
     The main packet parser and controller. Enforces a strict 8-byte Big-Endian frame and decodes the structured header (5-bit opcode, 3-bit error flag). Integrates an RX Watchdog (50 ms at 10 MHz / 5 ms at 100 MHz) to prevent FSM deadlocks during mid-packet link failures. Instantiates `crc8_atm_core` to verify incoming packet integrity, triggers the hardware accelerator, monitors accelerator fault flags, and calculates and appends a new 1-byte FCS to the outgoing payload.
--   **sorn_accelerator/ (`accelerator.vhd`, `ik_core/`, `lfsr/`, `SornVHDL/`)**  
-    Hardware SORN inverse kinematics accelerator IP operating on 8-bit `sfixed(3 downto -4)` fixed-point types (requires VHDL-2008 compilation). Uses LFSR-driven sampling (`LFSR_SIZE = 12`, 4,096 compute cycles) and SORN interval arithmetic (`SornGlobal.vhd`) to evaluate forward kinematics and return six joint angles in radians.
+-   **sorn_accelerator/ (`accelerator.vhd`, `dummy_accelerator.vhd`, `ik_core/`, `lfsr/`, `SornVHDL/`)**  
+    Hardware SORN inverse kinematics accelerator IP operating on 8-bit `sfixed(3 downto -4)` fixed-point types (requires VHDL-2008 compilation). Uses LFSR-driven sampling (`LFSR_SIZE = 12`, 4,096 compute cycles) and SORN interval arithmetic (`SornGlobal.vhd`) to evaluate forward kinematics and return six joint angles in radians. Also includes `dummy_accelerator.vhd`, a lightweight drop-in Caesar-shift stub (16 compute cycles) with an identical port interface for rapid UART and `host_interface` verification.
 -   **uart_tx.vhd**  
     The 8N2 transmitter module. Dynamically slices and transmits data using a strict 1 start bit, 8 data bits, and 2 stop bits protocol.
 -   **space_mri_top.vhd**  
-    The top-level structural wrapper (compiled with VHDL-2008) integrating the transceiver pipeline, host controller, and SORN accelerator. Includes an 8-cycle shift-register Power-On Reset (POR) combined with the external active-low reset button (`rst_n`), dynamically slices incoming payload bytes into `sfixed(3 downto -4)` target coordinates, packs the six computed joint angles into the response frame, and exposes the baud-lock indicator via a board-configurable `LED_ACTIVE_LOW` generic.
+    The top-level structural wrapper (compiled with VHDL-2008) integrating the transceiver pipeline, host controller, and hardware accelerator. Includes an 8-cycle shift-register Power-On Reset (POR) combined with the external active-low reset button (`rst_n`), dynamically slices incoming payload bytes into `sfixed(3 downto -4)` target coordinates, packs the six computed joint angles into the response frame, selects between the SORN accelerator and `dummy_accelerator` via the `USE_DUMMY_ACC` generic, and exposes the baud-lock indicator via a board-configurable `LED_ACTIVE_LOW` generic.
 
 ### 2.2 Software & Verification
 -   **host_test.py**  
@@ -31,7 +31,7 @@ This repository contains the VHDL hardware design files, GateMate/Vivado build c
 
 ### 2.3 Build System & Board Constraints
 -   **Makefile & Makefile.win**  
-    Automated open-source GateMate synthesis, place-and-route, bitstream packing, and programming flows (`GHDL` → `Yosys synth_gatemate` → `nextpnr-himbaechel` → `gmpack` → `openFPGALoader`) for Linux and Windows. Automatically passes `-gLED_ACTIVE_LOW=true` during GHDL synthesis so status LED behaviour remains consistent across boards without manual RTL edits.
+    Automated open-source GateMate synthesis, place-and-route, bitstream packing, and programming flows (`GHDL` → `Yosys synth_gatemate` → `nextpnr-himbaechel` → `gmpack` → `openFPGALoader`) for Linux and Windows. Automatically passes `-gLED_ACTIVE_LOW=true` during GHDL synthesis so status LED behaviour remains consistent across boards without manual RTL edits, and supports switching between the real SORN accelerator (`USE_DUMMY_ACC=false`, default) and the lightweight dummy stub (`olimex-dummy` or `USE_DUMMY_ACC=true`).
 -   **Board Constraint Files (`olimex_space_mri_top.ccf`, `evb.ccf`, `risa.ccf`, `source_files/xdc/`)**  
     Pin and I/O attribute mappings for the Olimex GateMateA1-EVB (RP2040 UART bridge on `IO_SA_A6`/`IO_SA_B6`, active-low `FPGA_BUT1` on `IO_SB_B7`, active-low `FPGA_LED1` on `IO_SB_B6`), Cologne Chip GateMate EVB, RISA, and Digilent Basys 3.
 
@@ -55,6 +55,7 @@ This repository contains the VHDL hardware design files, GateMate/Vivado build c
 | **RX Watchdog Timeout** | 50 ms (`500,000` clock cycles at 10 MHz; 5 ms at 100 MHz) |
 | **System Reset** | Active-low `rst_n` (`FPGA_BUT1` on `IO_SB_B7` / `SW0` on Basys 3) + 8-cycle automatic POR |
 | **Status LED Polarity** | Configurable via `LED_ACTIVE_LOW` generic (`TRUE` via GateMate Makefile, `FALSE` default for Basys 3) |
+| **Accelerator Selection** | Configurable via `USE_DUMMY_ACC` generic (`FALSE` default for SORN accelerator, `TRUE` for `dummy_accelerator`) |
 
 ## 4. Command Protocol & Error Handling
 
@@ -86,20 +87,27 @@ Unlike Vivado on Xilinx FPGAs, the open-source GateMate flow (`ghdl --synth` →
 
 Similarly, user LEDs are active-high on the Basys 3 and active-low on the Olimex/Cologne Chip GateMate boards. The `LED_ACTIVE_LOW` generic on `space_mri_top` defaults to `FALSE` for Vivado (Basys 3) and is automatically overridden via `-gLED_ACTIVE_LOW=true` in `Makefile` and `Makefile.win`, ensuring the baud-lock LED consistently turns **ON** once locked across all boards.
 
+### 5.4 Lightweight Dummy Accelerator for Interface Testing
+Because the full 23-bit SORN inverse kinematics accelerator is logic-intensive and takes longer to synthesise and place-and-route, the repository includes `dummy_accelerator.vhd` as a lightweight, drop-in alternative with an identical port interface. Rather than running SORN arithmetic, it simply latches the incoming `(X, Y, Z)` bytes, simulates a 16-cycle compute latency, and returns six deterministic bytes produced by applying modulo-256 Caesar shifts (distinct multiples of `CAESAR_SHIFT_VAL` from `space_mri_pkg.vhd`) to combinations of the input coordinates. This makes it fast to build and verify end-to-end UART communication, autobaud locking, CRC validation, and `host_interface` packet routing via `USE_DUMMY_ACC=true` (or `make -f Makefile.win olimex-dummy`) before moving on to full SORN accelerator testing.
+
 ## 6. Build & Testing (Olimex GateMateA1-EVB)
 
 On Windows (using `Makefile.win` and `olimex_space_mri_top.ccf`):
 ```powershell
-make -f Makefile.win olimex        # Synthesise, place & route, and pack bitstream
+make -f Makefile.win olimex        # Synthesise full SORN accelerator, place & route, and pack bitstream
+make -f Makefile.win olimex-dummy  # Fast build using dummy_accelerator for quick UART/host_interface tests
 make -f Makefile.win load-olimex   # Load bitstream into volatile SRAM
 make -f Makefile.win burn-olimex   # Flash bitstream to SPI flash
 ```
 
 On Linux (using `Makefile`):
 ```bash
-make olimex
+make olimex        # Full SORN accelerator
+make olimex-dummy  # Fast build with dummy_accelerator
 make load-olimex   # or: make burn-olimex
 ```
+
+You can also pass `USE_DUMMY_ACC=true` to any board target (e.g., `make -f Makefile.win evb USE_DUMMY_ACC=true`) or set `USE_DUMMY_ACC => TRUE` on `space_mri_top` in Vivado.
 
 Once programmed, update `COM_PORT` in `source_files/scripts/host_test.py` to match the RP2040 USB-UART COM port and run:
 ```powershell
@@ -125,6 +133,7 @@ Space_MRI_Accelerator_Interface/
     ├── hdl/                  
     │   ├── sorn_accelerator/
     │   │   ├── accelerator.vhd
+    │   │   ├── dummy_accelerator.vhd
     │   │   ├── accelerator_pkg.vhd
     │   │   ├── global_pkg.vhd
     │   │   ├── top_tb.vhd

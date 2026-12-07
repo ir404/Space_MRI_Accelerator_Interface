@@ -1,5 +1,5 @@
 ----------------------------------------------------------------------------------
--- Module Name:     accelerator (Dummy Caesar Shift Implementation)
+-- Module Name:     dummy_accelerator (Dummy Caesar Shift Implementation)
 -- File name:       dummy_accelerator.vhd
 -- Author:          Imran
 -- Last Modified:   22 November 2026
@@ -19,7 +19,7 @@ library work;
 use work.AcceleratorPKG.all;
 use work.space_mri_pkg.all;
 
-entity accelerator is
+entity dummy_accelerator is
 	generic
 	(
 		LFSR_SIZE: integer range 1 to 30           := 12; -- Kept for top-level compatibility
@@ -48,9 +48,9 @@ entity accelerator is
 
 		time_in_compute: out integer
 	);
-end entity accelerator;
+end entity dummy_accelerator;
 
-architecture rtl of accelerator is
+architecture rtl of dummy_accelerator is
 
 	type state_t is (IDLE, COMPUTING);
 	constant COMPUTE_CYCLES : integer := 16; -- Simulated processing latency
