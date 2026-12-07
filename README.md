@@ -24,8 +24,8 @@ This repository contains the VHDL hardware design files, GateMate/Vivado build c
     The top-level structural wrapper (compiled with VHDL-2008) integrating the transceiver pipeline, host controller, and hardware accelerator. Includes an 8-cycle shift-register Power-On Reset (POR) combined with the external active-low reset button (`rst_n`), dynamically slices incoming payload bytes into `sfixed(3 downto -4)` target coordinates, packs the six computed joint angles into the response frame, selects between the SORN accelerator and `dummy_accelerator` via the `USE_DUMMY_ACC` generic, and exposes the baud-lock indicator via a board-configurable `LED_ACTIVE_LOW` generic.
 
 ### 2.2 Software & Verification
--   **host_test.py**  
-    A `pyserial`-based hardware-in-the-loop simulator (configured for 115200 8N2 with `DTR` assertion for the Olimex RP2040 TinyUSB CDC bridge on Windows). Handles dynamic autobaud calibration (`0x55`), quantises and clamps input $(X, Y, Z)$ target coordinates (in metres) into 8-bit `sfixed(3 downto -4)` bytes, constructs 8-byte command frames, decodes the six returned joint angles across three aligned rows, and performs local CRC-8-ATM verification with automated timeout recovery.
+-   **space_mri_client.py & host_test.py**  
+    A reusable `pyserial`-based Python client library (`SpaceMRIClient`) for integrating the FPGA into external simulators — supporting both float coordinates (`send_coords`) and raw 6-byte payloads (`send_payload`) — together with an interactive terminal CLI (`host_test.py`) for manual testing and fault injection. See [`HOST_CLIENT.md`](HOST_CLIENT.md) for the full API reference and usage examples.
 -   **TEST_VECTORS.md**  
     Provides GHDL-verified non-trivial $(X, Y, Z)$ test coordinates, expected 6-byte hex payloads, and expected joint angles for both the 3-bit debug datatype and the full 23-bit production SORN datatype, including a vector exercising the longest winning accelerator data path.
 
@@ -109,12 +109,12 @@ make load-olimex   # or: make burn-olimex
 
 You can also pass `USE_DUMMY_ACC=true` to any board target (e.g., `make -f Makefile.win evb USE_DUMMY_ACC=true`) or set `USE_DUMMY_ACC => TRUE` on `space_mri_top` in Vivado.
 
-Once programmed, update `COM_PORT` in `source_files/scripts/host_test.py` to match the RP2040 USB-UART COM port and run:
+Once programmed, run the interactive host CLI (passing the RP2040 USB-UART COM port):
 ```powershell
-python source_files/scripts/host_test.py
+python source_files/scripts/host_test.py --port COM9 --baud 115200
 ```
 
-Refer to [`TEST_VECTORS.md`](TEST_VECTORS.md) for verified `(X, Y, Z)` test coordinates and expected outputs.
+Refer to [`HOST_CLIENT.md`](HOST_CLIENT.md) for the Python simulator client API (`SpaceMRIClient`) and CLI options, and [`TEST_VECTORS.md`](TEST_VECTORS.md) for verified `(X, Y, Z)` test coordinates and expected outputs.
 
 ## 7. Directory Structure
 
@@ -127,6 +127,7 @@ Space_MRI_Accelerator_Interface/
 ├── olimex_space_mri_top.ccf        # Pin constraints for Olimex GateMateA1-EVB
 ├── evb.ccf                         # Pin constraints for Cologne Chip GateMate EVB
 ├── risa.ccf                        # Pin constraints for RISA GateMate board
+├── HOST_CLIENT.md                  # Python client API & host CLI documentation
 ├── TEST_VECTORS.md                 # Verified test coordinates & expected joint angles
 ├── diagrams/                       # Structural architecture diagrams
 └── source_files/
@@ -150,6 +151,7 @@ Space_MRI_Accelerator_Interface/
     │   ├── uart_tx.vhd
     │   └── uart_loopback_top.vhd
     ├── scripts/
+    │   ├── space_mri_client.py
     │   └── host_test.py                  
     ├── sim/                  
     │   └── tb_uart_rx_top.vhd
