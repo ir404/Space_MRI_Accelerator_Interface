@@ -1,0 +1,14 @@
+# Olimex GateMateA1 constraints for space_mri_top
+
+# 10 MHz Onboard Oscillator (CLK0)
+Net "clk"             Loc = "IO_SB_A8" | SCHMITT_TRIGGER=true;
+
+# Active-Low User Button (FPGA_BUT1 - pulled high when released, GND when pressed)
+Net "rst_n"           Loc = "IO_SB_B7" | SCHMITT_TRIGGER=true;
+
+# Active-Low Green User LED (FPGA_LED1 - baud lock indicator)
+Net "baud_locked_out" Loc = "IO_SB_B6";
+
+# RP2040 Debug/Primary UART Bridge
+Net "uart_rx_bit"     Loc = "IO_SA_A6" | PULLUP=true;   #   RP2040 GPIO12 (DBG-UART_TX) -> FPGA input
+Net "uart_tx_bit"     Loc = "IO_SA_B6";                 #                   FPGA output -> RP2040 GPIO13 (DBG-UART_RX)
