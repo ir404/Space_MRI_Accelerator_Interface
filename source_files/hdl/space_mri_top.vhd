@@ -1,11 +1,11 @@
 ----------------------------------------------------------------------------------
 -- Module Name:     space_mri_top
 -- Author:          Imran
--- Last Modified:   03 December 2026
+-- Last Modified:   25 December 2026
 --
 -- Description: Top-level structural wrapper for the Space MRI system.
---              Integrates the UART receiver subsystem, Host Interface parser,
---              SORN hardware accelerator, and UART transmitter.
+--              Integrates the fixed-baud UART receiver, Host Interface parser,
+--              SORN hardware accelerator, and fixed-baud UART transmitter.
 ----------------------------------------------------------------------------------
 
 LIBRARY IEEE;
@@ -17,8 +17,10 @@ USE work.AcceleratorPKG.ALL;      -- Required for SornFixed_t and AcceleratorErr
 
 ENTITY space_mri_top IS
     GENERIC (
-        LED_ACTIVE_LOW  : BOOLEAN := FALSE;     -- FALSE for Basys 3, TRUE for Olimex GateMate
-        USE_DUMMY_ACC   : BOOLEAN := FALSE      -- FALSE for SORN accelerator, TRUE for dummy_accelerator
+        LED_ACTIVE_LOW  : BOOLEAN  := FALSE;        -- FALSE for Basys 3, TRUE for Olimex GateMate
+        USE_DUMMY_ACC   : BOOLEAN  := FALSE;        -- FALSE for SORN accelerator, TRUE for dummy_accelerator
+        CLK_FREQ        : POSITIVE := SYS_CLK_FREQ; -- System clock frequency in Hz
+        UART_BAUD       : POSITIVE := BAUD_RATE     -- Fixed UART baud rate in bps
     );
     PORT (
         clk             : IN  STD_LOGIC;
@@ -29,7 +31,7 @@ ENTITY space_mri_top IS
         uart_tx_bit     : OUT STD_LOGIC;
 
         -- Status & Diagnostic Flags
-        baud_locked_out : OUT STD_LOGIC
+        baud_locked_out : OUT STD_LOGIC         -- Status LED: ON when system is out of reset and UART is ready
     );
 END space_mri_top;
 
@@ -47,7 +49,6 @@ ARCHITECTURE structural OF space_mri_top IS
     SIGNAL rx_data_s       : STD_LOGIC_VECTOR(UART_DATA_BITS-1 DOWNTO 0);
     SIGNAL rx_data_valid_s : STD_LOGIC;
     SIGNAL frame_err_s     : STD_LOGIC;
-    SIGNAL baud_locked_s   : STD_LOGIC;
 
     -- Signals between Host Interface and UART TX
     SIGNAL tx_data_s       : STD_LOGIC_VECTOR(UART_DATA_BITS-1 DOWNTO 0);
@@ -90,7 +91,7 @@ ARCHITECTURE structural OF space_mri_top IS
 BEGIN
 
     -- Power-on reset shift register: shifts in '1' after configuration so
-    -- all FSMs and autobaud registers get an automatic reset pulse at startup
+    -- all FSMs and UART/CRC registers get an automatic reset pulse at startup
     por_proc : PROCESS (clk)
     BEGIN
         IF rising_edge(clk) THEN
@@ -102,8 +103,8 @@ BEGIN
     rst_n_s   <= rst_n AND por_sr(por_sr'high);
     acc_rst_s <= NOT rst_n_s;
 
-    -- Route internal status signals to top-level pins (invert for active-low LED boards)
-    baud_locked_out <= NOT baud_locked_s WHEN LED_ACTIVE_LOW ELSE baud_locked_s;
+    -- Route internal ready status to top-level LED pin (invert for active-low LED boards)
+    baud_locked_out <= NOT rst_n_s WHEN LED_ACTIVE_LOW ELSE rst_n_s;
 
     -- Convert AcceleratorError_t enum to a single STD_LOGIC bit
     acc_err_s <= '1' WHEN sorn_err_s /= ERR_NONE ELSE '0';
@@ -117,9 +118,11 @@ BEGIN
     acc_data_out_s <= to_slv(j0_s) & to_slv(j1_s) & to_slv(j2_s) &
                       to_slv(j3_s) & to_slv(j4_s) & to_slv(j5_s);
 
-    -- 1. UART Receiver Subsystem
-    uart_rx_inst : ENTITY work.uart_rx_top
+    -- 1. Fixed-Baud UART Receiver
+    uart_rx_inst : ENTITY work.uart_rx
         GENERIC MAP (
+            CLK_FREQ    => CLK_FREQ,
+            BAUD_RATE   => UART_BAUD,
             DATA_WIDTH  => UART_DATA_BITS
         )
         PORT MAP (
@@ -128,8 +131,7 @@ BEGIN
             uart_rx_bit => uart_rx_bit,
             data        => rx_data_s,
             data_valid  => rx_data_valid_s,
-            frame_err   => frame_err_s,
-            baud_locked => baud_locked_s
+            frame_err   => frame_err_s
         );
 
     -- 2. Host Interface / Packet Parser
@@ -225,11 +227,11 @@ BEGIN
             );
     END GENERATE acc_gen;
 
-    -- 4. UART Transmitter
+    -- 4. Fixed-Baud UART Transmitter
     uart_tx_inst : ENTITY work.uart_tx
         GENERIC MAP (
-            CLK_FREQ   => SYS_CLK_FREQ,
-            BAUD_RATE  => BAUD_RATE,
+            CLK_FREQ   => CLK_FREQ,
+            BAUD_RATE  => UART_BAUD,
             DATA_WIDTH => UART_DATA_BITS,
             STOP_BITS  => UART_STOP_BITS
         )

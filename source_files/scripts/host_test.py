@@ -2,13 +2,13 @@
 ----------------------------------------------------------------------------------
 -- Script Name:     host_test.py
 -- Author:          Imran
--- Last Modified:   07 December 2026
+-- Last Modified:   25 December 2026
 --
 -- Description:     Interactive Host PC CLI for the Space MRI Hardware Accelerator.
 --                  Built on top of SpaceMRIClient (space_mri_client.py). Sends
---                  8-byte command frames over UART (115200 8N2), displays TX/RX
---                  frame details and decoded joint angles, and supports manual
---                  sync and diagnostic fault-injection commands.
+--                  8-byte command frames over fixed-baud UART (1,000,000 8N2 default),
+--                  displays TX/RX frame details and decoded joint angles, and supports
+--                  diagnostic fault-injection commands.
 ----------------------------------------------------------------------------------
 """
 
@@ -20,7 +20,6 @@ from space_mri_client import (
     CMD_ACC,
     CMD_UNK,
     DEFAULT_BAUD_RATE,
-    DEFAULT_SYNC_BYTE,
     DEFAULT_TIMEOUT,
     FLAG_ERR_ACC,
     FLAG_ERR_CMD,
@@ -96,7 +95,7 @@ def send_and_print(
     coords: tuple[float, float, float] | None = None,
     force_bad_crc: bool = False,
 ) -> None:
-    """Transmits a command with automatic sync-and-retry, printing TX/RX diagnostics."""
+    """Transmits a command with automatic timeout retry, printing TX/RX diagnostics."""
     payload = pack_coords(*coords) if coords is not None else bytes(6)
     tx_frame = build_frame(header, payload, force_bad_crc=force_bad_crc)
 
@@ -122,10 +121,8 @@ def send_and_print(
         except SpaceMRITimeoutError:
             print("\nError: Read timeout. No response from FPGA.")
             if attempt == 0:
-                print("\n[System] Link timeout. FPGA may have lost baud lock or restarted.")
-                print(f"[System] Transmitting 0x{client.sync_byte:02X} sync byte...")
-                client.sync()
-                print("[System] FPGA calibrated and locked. Retrying command transmission...")
+                print("\n[System] Link timeout. Flushing buffers and retrying once...")
+                client.flush()
             else:
                 print("\n[System] FATAL: Board is unresponsive. Check physical connections and power or if disabled via the switch.")
         except SpaceMRIPartialFrameError as e:
@@ -150,8 +147,6 @@ def main() -> None:
         port=args.port,
         baud=args.baud,
         timeout=args.timeout,
-        sync_byte=DEFAULT_SYNC_BYTE,
-        auto_sync=False,
     )
 
     try:
@@ -166,7 +161,6 @@ def main() -> None:
     menu_prompt = (
         "\nOptions:\n"
         "  x y z   : Enter 3 target coordinates in metres (e.g. 1.25 -0.5 2.0)\n"
-        "  !sync   : Force send sync byte (0x55)\n"
         f"  !err_h  : Send packet with an unknown header (0x{CMD_UNK:02X})\n"
         "  !err_c  : Send valid ACC packet but force a BAD CRC\n"
         "  q       : Quit\n"
@@ -179,10 +173,6 @@ def main() -> None:
 
             if user_input.lower() == "q":
                 break
-            elif user_input.lower() == "!sync":
-                print(f"[System] Transmitting 0x{client.sync_byte:02X} sync byte...")
-                client.sync()
-                print("[System] FPGA calibrated and locked. Ready for transmission.")
             elif user_input.lower() == "!err_h":
                 print("\nSending invalid header to trigger FLAG_ERR_CMD bounceback...")
                 send_and_print(client, CMD_UNK)

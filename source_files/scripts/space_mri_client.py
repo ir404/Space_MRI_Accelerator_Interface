@@ -2,13 +2,13 @@
 ----------------------------------------------------------------------------------
 -- Script Name:     space_mri_client.py
 -- Author:          Imran
--- Last Modified:   07 December 2026
+-- Last Modified:   25 December 2026
 --
 -- Description:     Reusable Python UART client for the Space MRI Hardware
---                  Accelerator (115200 8N2). Provides both high-level float
---                  coordinate calls (send_coords) and low-level raw payload
---                  calls (send_payload) with configurable COM port, baud rate,
---                  sync byte, CRC-8-ATM validation, and automatic timeout retry.
+--                  Accelerator (1,000,000 8N2 default, fixed-baud). Provides
+--                  high-level float coordinate calls (send_coords) and low-level
+--                  raw payload calls (send_payload) with configurable COM port,
+--                  baud rate, CRC-8-ATM validation, and watchdog resync retry.
 ----------------------------------------------------------------------------------
 """
 
@@ -19,9 +19,9 @@ import time
 import serial
 
 # Protocol & Serial Defaults
-DEFAULT_BAUD_RATE = 115200
+DEFAULT_BAUD_RATE = 1_000_000
 DEFAULT_TIMEOUT   = 2.0         # Serial read timeout in seconds
-DEFAULT_SYNC_BYTE = 0x55        # Autobaud calibration byte (0b01010101 / 'U')
+WATCHDOG_SETTLE_S = 0.06        # > 50 ms FPGA RX_TIMEOUT_MAX to flush partial frames
 CRC8_POLY         = 0x07        # CRC-8-ATM polynomial (x^8 + x^2 + x + 1)
 
 # Fixed-Point Format: sfixed(3 downto -4) -> 4 fractional bits, range [-8.0, 7.9375]
@@ -146,13 +146,12 @@ class SpaceMRIClient:
     UART client for the Space MRI FPGA accelerator interface.
 
     Example (floats):
-        with SpaceMRIClient("COM9", baud=115200, auto_sync=True) as fpga:
+        with SpaceMRIClient("COM9", baud=1_000_000) as fpga:
             resp = fpga.send_coords(0.3125, 0.25, 0.375)
             print(resp.joints)
 
     Example (raw bytes):
-        with SpaceMRIClient("COM9", baud=115200) as fpga:
-            fpga.sync(0x55)
+        with SpaceMRIClient("COM9", baud=1_000_000) as fpga:
             resp = fpga.send_payload(bytes.fromhex("050406000000"), header=CMD_ACC)
             print(resp.payload.hex())
     """
@@ -162,17 +161,11 @@ class SpaceMRIClient:
         port: str,
         baud: int = DEFAULT_BAUD_RATE,
         timeout: float = DEFAULT_TIMEOUT,
-        sync_byte: int = DEFAULT_SYNC_BYTE,
-        auto_sync: bool = False,
         retry_on_timeout: bool = True,
     ) -> None:
-        if not (0 <= sync_byte <= 0xFF):
-            raise ValueError(f"sync_byte must be in 0x00..0xFF, got {sync_byte!r}.")
         self.port = port
         self.baud = baud
         self.timeout = timeout
-        self.sync_byte = sync_byte
-        self.auto_sync = auto_sync
         self.retry_on_timeout = retry_on_timeout
         self._ser: serial.Serial | None = None
 
@@ -181,7 +174,7 @@ class SpaceMRIClient:
         return self._ser is not None and self._ser.is_open
 
     def open(self) -> None:
-        """Opens the 8N2 serial port and optionally transmits the sync byte."""
+        """Opens the 8N2 serial port and clears any stale OS buffer data."""
         if self.is_open:
             return
         ser = serial.Serial(
@@ -193,10 +186,9 @@ class SpaceMRIClient:
         )
         ser.dtr = True  # Required by RP2040 TinyUSB CDC on Windows
         time.sleep(0.05)
+        ser.reset_input_buffer()
+        ser.reset_output_buffer()
         self._ser = ser
-
-        if self.auto_sync:
-            self.sync()
 
     def close(self) -> None:
         """Closes the serial port if open."""
@@ -217,15 +209,15 @@ class SpaceMRIClient:
             raise SpaceMRIError("Serial port is not open. Call open() or use a 'with' block.")
         return self._ser
 
-    def sync(self, sync_byte: int | None = None, settle_time: float = 0.1) -> None:
-        """Transmits the sync byte (default 0x55) to calibrate the FPGA autobaud estimator."""
+    def flush(self, settle_time: float = WATCHDOG_SETTLE_S) -> None:
+        """
+        Clears stale host serial buffers after idling long enough (> 50 ms) for
+        the FPGA RX Watchdog to return host_interface to IDLE.
+        """
         ser = self._require_open()
-        byte_to_send = self.sync_byte if sync_byte is None else sync_byte
-        if not (0 <= byte_to_send <= 0xFF):
-            raise ValueError(f"sync_byte must be in 0x00..0xFF, got {byte_to_send!r}.")
-
-        ser.write(bytes([byte_to_send]))
-        time.sleep(settle_time)  # Wait for WAIT_BUS_IDLE (1.5 baud periods) phase
+        ser.reset_output_buffer()
+        if settle_time > 0:
+            time.sleep(settle_time)
         ser.reset_input_buffer()
 
     def _transact_once(self, tx_frame: bytes) -> FrameResponse:
@@ -273,7 +265,7 @@ class SpaceMRIClient:
         Sends a raw 6-byte payload with the specified header and returns a FrameResponse.
 
         If retry is True (default: self.retry_on_timeout) and the FPGA times out,
-        automatically transmits a sync byte and retries once.
+        flushes the serial buffers (allowing the FPGA RX Watchdog to reset) and retries once.
         """
         tx_frame = build_frame(header, payload, force_bad_crc=force_bad_crc)
         should_retry = self.retry_on_timeout if retry is None else retry
@@ -283,7 +275,7 @@ class SpaceMRIClient:
         except SpaceMRITimeoutError:
             if not should_retry:
                 raise
-            self.sync()
+            self.flush()
             return self._transact_once(tx_frame)
 
     def send_coords(

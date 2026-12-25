@@ -9,7 +9,7 @@ This guide documents the Python UART client library (`source_files/scripts/space
   ```powershell
   pip install pyserial
   ```
-- Serial link settings (configured automatically by `SpaceMRIClient`): **115200 baud, 8N2** (8 data bits, no parity, 2 stop bits) with `DTR` asserted for the Olimex RP2040 TinyUSB CDC bridge.
+- Serial link settings (configured automatically by `SpaceMRIClient`): **1,000,000 baud (1 Mbps default), 8N2** (8 data bits, no parity, 2 stop bits) with `DTR` asserted for the Olimex RP2040 TinyUSB CDC bridge.
 
 ---
 
@@ -22,15 +22,14 @@ Import `SpaceMRIClient` from `source_files/scripts/space_mri_client.py` (add `so
 ```python
 from space_mri_client import SpaceMRIClient, CMD_ACC
 
-with SpaceMRIClient(port="COM9", baud=115200, sync_byte=0x55, auto_sync=True) as fpga:
+with SpaceMRIClient(port="COM9", baud=1_000_000) as fpga:
     # 1. High-level: pass (x, y, z) target coordinates in metres
     resp = fpga.send_coords(0.3125, 0.25, 0.375)
     if resp.ok:
         j0, j1, j2, j3, j4, j5 = resp.joints
         print("Joint angles (rad):", resp.joints)
 
-    # 2. Low-level: pass a raw 6-byte payload (and optional header / sync byte)
-    fpga.sync(0x55)
+    # 2. Low-level: pass a raw 6-byte payload (and optional header)
     raw_resp = fpga.send_payload(bytes.fromhex("050406000000"), header=CMD_ACC)
     print("RX payload:", raw_resp.payload.hex().upper())
 ```
@@ -40,10 +39,8 @@ with SpaceMRIClient(port="COM9", baud=115200, sync_byte=0x55, auto_sync=True) as
 ```python
 SpaceMRIClient(
     port: str,
-    baud: int = 115200,
+    baud: int = 1_000_000,
     timeout: float = 2.0,
-    sync_byte: int = 0x55,
-    auto_sync: bool = False,
     retry_on_timeout: bool = True,
 )
 ```
@@ -51,18 +48,16 @@ SpaceMRIClient(
 | Parameter | Default | Description |
 | :--- | :--- | :--- |
 | `port` | *(required)* | Serial port name (e.g., `"COM9"` on Windows, `"/dev/ttyACM0"` on Linux). |
-| `baud` | `115200` | UART baud rate (8N2 framing is set automatically). |
+| `baud` | `1_000_000` | Fixed UART baud rate matching `BAUD_RATE` in `space_mri_pkg.vhd` (8N2 framing set automatically). |
 | `timeout` | `2.0` | Serial read/write timeout in seconds. |
-| `sync_byte` | `0x55` | Default byte transmitted by `sync()` to calibrate the FPGA autobaud estimator. |
-| `auto_sync` | `False` | If `True`, automatically sends `sync_byte` when the port is opened. |
-| `retry_on_timeout` | `True` | If `True`, automatically sends a sync byte and retries once if a transaction times out. |
+| `retry_on_timeout` | `True` | If `True`, automatically flushes buffers (allowing >50 ms FPGA RX Watchdog reset) and retries once on timeout. |
 
 ### 2.3 Core Methods
 
 - **`open()` / `close()`** (or use `with SpaceMRIClient(...) as fpga:`)  
   Opens and closes the serial connection.
-- **`sync(sync_byte: int | None = None, settle_time: float = 0.1)`**  
-  Sends the sync byte (defaults to `self.sync_byte`), waits for the FPGA `WAIT_BUS_IDLE` phase, and flushes any stale RX bytes.
+- **`flush(settle_time: float = 0.06)`**  
+  Idles for `settle_time` seconds (default `60 ms`, exceeding the `50 ms` FPGA RX Watchdog) and clears stale host TX/RX serial buffers.
 - **`send_coords(x: float, y: float, z: float, *, header: int = CMD_ACC, force_bad_crc: bool = False, retry: bool | None = None) -> FrameResponse`**  
   Quantises `(x, y, z)` (in metres) into 8-bit signed fixed-point `sfixed(3 downto -4)` bytes (`[-8.0, +7.9375]`, 1 LSB = `0.0625`), pads the lower 3 payload bytes with `0x00`, appends CRC-8-ATM (`0x07`), transmits the 8-byte frame, and returns a `FrameResponse`.
 - **`send_payload(payload: bytes | bytearray, header: int = CMD_ACC, *, force_bad_crc: bool = False, retry: bool | None = None) -> FrameResponse`**  
@@ -86,7 +81,7 @@ Both `send_coords()` and `send_payload()` return an immutable `FrameResponse`:
 
 ### 2.5 Exceptions & Helper Functions
 
-- **`SpaceMRITimeoutError`** *(subclass of `TimeoutError`)*: Raised when 0 bytes are received within `timeout` (after the automatic sync-and-retry if enabled).
+- **`SpaceMRITimeoutError`** *(subclass of `TimeoutError`)*: Raised when 0 bytes are received within `timeout` (after the automatic flush-and-retry if enabled).
 - **`SpaceMRIPartialFrameError`**: Raised when 1–7 bytes are received instead of 8 (partial bytes available on `err.received`).
 - **`serial.SerialException`**: Raised by `pyserial` if the COM port cannot be opened or disconnects.
 - **Standalone helpers** also exported from `space_mri_client`: `float_to_sfixed8`, `sfixed8_to_float`, `calculate_crc8`, `pack_coords`, `build_frame`, plus constants `CMD_ACC` (`0x08`), `CMD_HK` (`0x10`), `CMD_UNK` (`0xF8`), `FLAG_ERR_CMD`, `FLAG_ERR_CRC`, `FLAG_ERR_ACC`.
@@ -109,17 +104,16 @@ Both `send_coords()` and `send_payload()` return an immutable `FrameResponse`:
 `host_test.py` wraps `SpaceMRIClient` in an interactive terminal session for manual hardware verification:
 
 ```powershell
-python source_files/scripts/host_test.py --port COM9 --baud 115200
+python source_files/scripts/host_test.py --port COM9 --baud 1000000
 ```
 
 Optional CLI flags:
 - `-p` / `--port` (default: `COM9`)
-- `-b` / `--baud` (default: `115200`)
+- `-b` / `--baud` (default: `1000000`)
 - `-t` / `--timeout` (default: `2.0` seconds)
 
 Interactive commands:
 - `x y z` — Send three target coordinates in metres (e.g., `0.3125 0.25 0.375`).
-- `!sync` — Force-send the `0x55` autobaud sync byte.
 - `!err_h` — Send an unknown opcode (`0xF8`) to verify `FLAG_ERR_CMD` bounceback.
 - `!err_c` — Send a valid ACC command with an inverted CRC to verify `FLAG_ERR_CRC` bounceback.
 - `q` — Disconnect and exit.
