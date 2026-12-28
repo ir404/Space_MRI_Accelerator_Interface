@@ -90,6 +90,8 @@ Both `send_coords()` and `send_payload()` return an immutable `FrameResponse`:
 
 ## 3. Packet & Fixed-Point Reference
 
+![8-Bit Signed Fixed-Point Format — sfixed(3 downto -4)](diagrams/Host%20Interface%20-%20Fixed-Point%20Format.png)
+
 | Byte(s) | TX (Host → FPGA) | RX (FPGA → Host) |
 | :--- | :--- | :--- |
 | `0` | Header (`0x08` = ACC, `0x10` = HK) | Echoed header + error flags in bits `2:0` |
