@@ -59,6 +59,7 @@ __pycache__/
 # Other stuff
 # -------------------------------------------------------------------------
 *.drawio.bkp
+internal_docs/
 
 # -------------------------------------------------------------------------
 # Explicit Overrides (Safety Net - NEVER Ignore These)
