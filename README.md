@@ -1,17 +1,15 @@
 # SpaceMRI - Hardware Accelerator Interface
 
 ## 1. System Description
-This repository contains the VHDL hardware design files, GateMate/Vivado build configurations, and Python simulation software for a high-reliability hardware-in-the-loop (HIL) acceleration interface. Designed for the [SpaceMRI](https://www.haw-hamburg.de/forschung/forschungsprojekte-detail/project/project/show/spacemri/) project, the architecture features a robust UART transceiver pipeline (8N2 configuration), a dynamic autobaud estimator, and a strict Host Interface Controller. The system enforces an 8-byte fixed-length packet protocol with hardware-accelerated CRC-8-ATM validation, a structured telemetry header with diagnostic error flags, an automatic Power-On Reset (POR), and an RX Watchdog to ensure secure, deadlock-free routing of fixed-point spatial coordinates (`sfixed(3 downto -4)`) to the SORN-based Hardware Acceleration Unit across both **Olimex GateMateA1-EVB** (`CCGM1A1`) and **Digilent Basys 3** (`xc7a35tcpg236-1`) targets.
+This repository contains the VHDL hardware design files, GateMate/Vivado build configurations, and Python simulation software for a high-reliability hardware-in-the-loop (HIL) acceleration interface. Designed for the [SpaceMRI](https://www.haw-hamburg.de/forschung/forschungsprojekte-detail/project/project/show/spacemri/) project, the architecture features a high-speed fixed-baud UART transceiver pipeline (1,000,000 bps default, 8N2 configuration) with 2-of-3 centre-bit majority voting and a strict Host Interface Controller. The system enforces an 8-byte fixed-length packet protocol with hardware-accelerated CRC-8-ATM validation, a structured telemetry header with diagnostic error flags, an automatic Power-On Reset (POR), and an RX Watchdog to ensure secure, deadlock-free routing of fixed-point spatial coordinates (`sfixed(3 downto -4)`) to the SORN-based Hardware Acceleration Unit across both **Olimex GateMateA1-EVB** (`CCGM1A1`) and **Digilent Basys 3** (`xc7a35tcpg236-1`) targets.
 
 ## 2. Component Overview
 
 ### 2.1 Hardware (VHDL)
 -   **space_mri_pkg.vhd**  
-    Centralises global system constants including system clock frequency (10 MHz GateMate / 100 MHz Basys 3), baud rate (115200 bps), frame sizing, watchdog timeouts, CRC polynomials, and structured command/error codes to ensure dynamic, single-source-of-truth instantiation across all modules.
--   **autobaud_estimator.vhd**  
-    Measures the initial synchronisation byte (`0x55`) to calculate the operational baud period. Locks on the first valid pulse (or any shorter valid pulse) and monitors for timeouts and framing errors to dynamically drop locks and self-heal the communication line.
--   **uart_rx.vhd & uart_rx_top.vhd**  
-    The 8N2 receiver subsystem. Utilises a bus-idle gatekeeper (waiting 1.5 baud periods) and the estimator's dynamic baud period to safely convert serial input into parallel payloads.
+    Centralises global system constants including system clock frequency (10 MHz GateMate / 100 MHz Basys 3), shared fixed baud rate (1,000,000 bps default), frame sizing, watchdog timeouts, CRC polynomials, and structured command/error codes to ensure dynamic, single-source-of-truth instantiation across all modules.
+-   **uart_rx.vhd**  
+    Fixed-baud UART receiver (8N1/8N2 compatible). Uses nearest-integer baud division, dead-centre start-bit alignment, and a 2-of-3 majority voting filter across the three centre samples of every bit for noise immunity at 1 Mbps and above on a 10 MHz system clock.
 -   **crc8_atm_core.vhd**  
     A standalone, reusable Galois LFSR IP core for CRC-8-ATM ($x^8 + x^2 + x + 1$). Computes remainder checksums on-the-fly without zero-padding, decoupling mathematical evaluation from the control path.
 -   **host_interface.vhd**  
@@ -19,9 +17,9 @@ This repository contains the VHDL hardware design files, GateMate/Vivado build c
 -   **sorn_accelerator/ (`accelerator.vhd`, `dummy_accelerator.vhd`, `ik_core/`, `lfsr/`, `SornVHDL/`)**  
     Hardware SORN inverse kinematics accelerator IP operating on 8-bit `sfixed(3 downto -4)` fixed-point types (requires VHDL-2008 compilation). Uses LFSR-driven sampling (`LFSR_SIZE = 12`, 4,096 compute cycles) and SORN interval arithmetic (`SornGlobal.vhd`) to evaluate forward kinematics and return six joint angles in radians. Also includes `dummy_accelerator.vhd`, a lightweight drop-in Caesar-shift stub (16 compute cycles) with an identical port interface for rapid UART and `host_interface` verification.
 -   **uart_tx.vhd**  
-    The 8N2 transmitter module. Dynamically slices and transmits data using a strict 1 start bit, 8 data bits, and 2 stop bits protocol.
+    Fixed-baud 8N2 transmitter module. Uses nearest-integer baud division and zero extra state overhead per bit (`BAUD_CLKS` exact clock cycles per bit) to transmit 1 start bit, 8 data bits, and 2 stop bits cleanly at high speeds.
 -   **space_mri_top.vhd**  
-    The top-level structural wrapper (compiled with VHDL-2008) integrating the transceiver pipeline, host controller, and hardware accelerator. Includes an 8-cycle shift-register Power-On Reset (POR) combined with the external active-low reset button (`rst_n`), dynamically slices incoming payload bytes into `sfixed(3 downto -4)` target coordinates, packs the six computed joint angles into the response frame, selects between the SORN accelerator and `dummy_accelerator` via the `USE_DUMMY_ACC` generic, and exposes the baud-lock indicator via a board-configurable `LED_ACTIVE_LOW` generic.
+    The top-level structural wrapper (compiled with VHDL-2008) integrating the fixed-baud transceiver pipeline, host controller, and hardware accelerator. Includes an 8-cycle shift-register Power-On Reset (POR) combined with the external active-low reset button (`rst_n`), dynamically slices incoming payload bytes into `sfixed(3 downto -4)` target coordinates, packs the six computed joint angles into the response frame, selects between the SORN accelerator and `dummy_accelerator` via the `USE_DUMMY_ACC` generic, and exposes the system-ready status indicator (`baud_locked_out`) via a board-configurable `LED_ACTIVE_LOW` generic.
 
 ### 2.2 Software & Verification
 -   **space_mri_client.py & host_test.py**  
@@ -43,7 +41,7 @@ This repository contains the VHDL hardware design files, GateMate/Vivado build c
 | **System Clock** | 10 MHz (GateMate `IO_SB_A8`) / 100 MHz (Basys 3) |
 | **Build Toolchain** | GHDL + Yosys + `nextpnr-himbaechel` + `gmpack` + `openFPGALoader` (GateMate) / Vivado (Basys 3) |
 | **HDL Standard** | VHDL-2008 |
-| **Data Protocol** | 115200 Baud, 8N2 (8 Data, No Parity, 2 Stop) |
+| **Data Protocol** | 1,000,000 Baud (1 Mbps default), 8N2 (8 Data, No Parity, 2 Stop) |
 | **Packet Format** | 8-Byte Fixed (Byte 0: Header, Bytes 1–6: Payload, Byte 7: CRC) |
 | **Byte Order** | Big-Endian (MSB First) |
 | **Fixed-Point Format** | 8-bit Signed `sfixed(3 downto -4)` (1 Sign, 3 Integer, 4 Fractional) |
@@ -51,7 +49,7 @@ This repository contains the VHDL hardware design files, GateMate/Vivado build c
 | **TX Payload Mapping** | Payload Bytes 0–2: Target $X, Y, Z$ (m) \| Payload Bytes 3–5: `0x00` Padding |
 | **RX Payload Mapping** | Payload Bytes 0–5: Computed Joint Angles $J_0 \dots J_5$ (rad) |
 | **CRC Algorithm** | CRC-8-ATM (Polynomial: `0x07` / $x^8 + x^2 + x + 1$) |
-| **Synchronisation** | `0x55` or `0b01010101` (ASCII `'U'`) |
+| **UART Bit Sampling** | Fixed-baud rounded divider + 2-of-3 centre-bit majority voting |
 | **RX Watchdog Timeout** | 50 ms (`500,000` clock cycles at 10 MHz; 5 ms at 100 MHz) |
 | **System Reset** | Active-low `rst_n` (`FPGA_BUT1` on `IO_SB_B7` / `SW0` on Basys 3) + 8-cycle automatic POR |
 | **Status LED Polarity** | Configurable via `LED_ACTIVE_LOW` generic (`TRUE` via GateMate Makefile, `FALSE` default for Basys 3) |
@@ -75,9 +73,9 @@ If a packet fails integrity checks, contains an unrecognised header, or triggers
 ## 5. Architectural Considerations
 
 ### 5.1 FSM Byte Misalignment & RX Watchdog
-In asynchronous master-slave telemetry architectures, loss of framing (byte misalignment) can occur during system boot or EMI transients. If the FPGA autobaud estimator calculates its baud rate using a live data packet rather than a `0x55` sync byte, the UART receiver will miss the first several bytes of the transmission. 
+In asynchronous master-slave telemetry architectures, loss of framing (byte misalignment) can occur if a cable is hot-plugged mid-transmission or an EMI transient corrupts a start/stop bit, causing `uart_rx` to drop a byte.
 
-Without protection, the `host_interface` FSM would capture the remaining bytes and hang indefinitely in the `GET_PACKET` state waiting for the rest of the frame, cannibalising subsequent retry packets and causing a total link deadlock. To prevent this, a hardware **RX Watchdog** enforces an inter-byte timeout (50 ms at 10 MHz / 5 ms at 100 MHz). If the host line goes silent mid-packet (e.g., during a host read timeout), the Watchdog trips, flushes the FSM registers, and resets the interface to `IDLE`, guaranteeing a clean slate for the host's automated sync and retry recovery sequence.
+Without protection, the `host_interface` FSM would capture the remaining bytes and hang indefinitely in the `GET_PACKET` state waiting for the rest of the 8-byte frame, cannibalising subsequent retry packets and causing a total link deadlock. To prevent this, a hardware **RX Watchdog** enforces an inter-byte timeout (50 ms at 10 MHz / 5 ms at 100 MHz). If the host line goes silent mid-packet (e.g., during a host read timeout or `SpaceMRIClient.flush()` idle window), the Watchdog trips, flushes the FSM registers, and resets the interface to `IDLE`, guaranteeing a clean slate for the host's automated retry sequence.
 
 ### 5.2 Host-Side Quantisation Contract
 To minimise UART bandwidth overhead and eliminate floating-point conversion logic on the FPGA, the Data Processing Unit (DPU) or host simulator performs fixed-point quantisation prior to transmission. Continuous floating-point coordinates (in metres) are scaled by $2^4 = 16$, rounded to the nearest integer, and saturated to the signed 8-bit bounds (`-128` to `+127`, corresponding to `-8.0 m` to `+7.9375 m`) before packing into the Big-Endian payload.
@@ -85,10 +83,10 @@ To minimise UART bandwidth overhead and eliminate floating-point conversion logi
 ### 5.3 GateMate Synthesis, Power-On Reset & Cross-Board LED Polarity
 Unlike Vivado on Xilinx FPGAs, the open-source GateMate flow (`ghdl --synth` → `yosys synth_gatemate`) strips power-up `.INIT` values from asynchronous-reset flip-flops and re-encodes FSMs into one-hot registers that power up to all zeros (`000...0`) unless reset is asserted. To guarantee reliable startup immediately after bitstream loading without pressing `FPGA_BUT1`, `space_mri_top.vhd` implements an 8-cycle synchronous Power-On Reset shift register (`por_sr`, with no async reset so GateMate preserves `FF_INIT = 0`) combined with the external active-low button (`rst_n`).
 
-Similarly, user LEDs are active-high on the Basys 3 and active-low on the Olimex/Cologne Chip GateMate boards. The `LED_ACTIVE_LOW` generic on `space_mri_top` defaults to `FALSE` for Vivado (Basys 3) and is automatically overridden via `-gLED_ACTIVE_LOW=true` in `Makefile` and `Makefile.win`, ensuring the baud-lock LED consistently turns **ON** once locked across all boards.
+Similarly, user LEDs are active-high on the Basys 3 and active-low on the Olimex/Cologne Chip GateMate boards. The `LED_ACTIVE_LOW` generic on `space_mri_top` defaults to `FALSE` for Vivado (Basys 3) and is automatically overridden via `-gLED_ACTIVE_LOW=true` in `Makefile` and `Makefile.win`, ensuring the system-ready status LED consistently turns **ON** once out of reset across all boards.
 
 ### 5.4 Lightweight Dummy Accelerator for Interface Testing
-Because the full 23-bit SORN inverse kinematics accelerator is logic-intensive and takes longer to synthesise and place-and-route, the repository includes `dummy_accelerator.vhd` as a lightweight, drop-in alternative with an identical port interface. Rather than running SORN arithmetic, it simply latches the incoming `(X, Y, Z)` bytes, simulates a 16-cycle compute latency, and returns six deterministic bytes produced by applying modulo-256 Caesar shifts (distinct multiples of `CAESAR_SHIFT_VAL` from `space_mri_pkg.vhd`) to combinations of the input coordinates. This makes it fast to build and verify end-to-end UART communication, autobaud locking, CRC validation, and `host_interface` packet routing via `USE_DUMMY_ACC=true` (or `make -f Makefile.win olimex-dummy`) before moving on to full SORN accelerator testing.
+Because the full 23-bit SORN inverse kinematics accelerator is logic-intensive and takes longer to synthesise and place-and-route, the repository includes `dummy_accelerator.vhd` as a lightweight, drop-in alternative with an identical port interface. Rather than running SORN arithmetic, it simply latches the incoming `(X, Y, Z)` bytes, simulates a 16-cycle compute latency, and returns six deterministic bytes produced by applying modulo-256 Caesar shifts (distinct multiples of `CAESAR_SHIFT_VAL` from `space_mri_pkg.vhd`) to combinations of the input coordinates. This makes it fast to build and verify end-to-end 1 Mbps UART communication, CRC validation, and `host_interface` packet routing via `USE_DUMMY_ACC=true` (or `make -f Makefile.win olimex-dummy`) before moving on to full SORN accelerator testing.
 
 ## 6. Build & Testing (Olimex GateMateA1-EVB)
 
@@ -111,7 +109,7 @@ You can also pass `USE_DUMMY_ACC=true` to any board target (e.g., `make -f Makef
 
 Once programmed, run the interactive host CLI (passing the RP2040 USB-UART COM port):
 ```powershell
-python source_files/scripts/host_test.py --port COM9 --baud 115200
+python source_files/scripts/host_test.py --port COM9 --baud 1000000
 ```
 
 Refer to [`HOST_CLIENT.md`](HOST_CLIENT.md) for the Python simulator client API (`SpaceMRIClient`) and CLI options, and [`TEST_VECTORS.md`](TEST_VECTORS.md) for verified `(X, Y, Z)` test coordinates and expected outputs.
@@ -145,8 +143,6 @@ Space_MRI_Accelerator_Interface/
     │   ├── space_mri_top.vhd
     │   ├── host_interface.vhd
     │   ├── crc8_atm_core.vhd
-    │   ├── autobaud_estimator.vhd
-    │   ├── uart_rx_top.vhd
     │   ├── uart_rx.vhd
     │   ├── uart_tx.vhd
     │   └── uart_loopback_top.vhd
@@ -154,6 +150,7 @@ Space_MRI_Accelerator_Interface/
     │   ├── space_mri_client.py
     │   └── host_test.py                  
     ├── sim/                  
+    │   ├── tb_space_mri_top.vhd
     │   └── tb_uart_rx_top.vhd
     └── xdc/                  
         ├── basys3_space_mri_top.xdc

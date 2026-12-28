@@ -1,7 +1,7 @@
 ----------------------------------------------------------------------------------
 -- Package Name:    space_mri_pkg
 -- Author:          Imran
--- Last Modified:   03 December 2026
+-- Last Modified:   25 December 2026
 
 -- Description:  Global constants and types for the Space MRI Hardware Accelerator.
 --               Includes the 5-bit/3-bit structured command and error header.
@@ -14,9 +14,8 @@ USE IEEE.NUMERIC_STD.ALL;
 PACKAGE space_mri_pkg IS
 
     -- 1. System Constants
-    -- CONSTANT SYS_CLK_FREQ : NATURAL := 100_000_000;                 -- 100 MHz Basys 3 Clock
-    CONSTANT SYS_CLK_FREQ : NATURAL := 10_000_000;                  -- 10 MHz GateMate clock
-    CONSTANT BAUD_RATE    : NATURAL := 115200;                      -- used in uart_tx
+    CONSTANT SYS_CLK_FREQ : POSITIVE := 10_000_000;                 -- 10 MHz GateMate clock / 100 MHz Basys 3 Clock
+    CONSTANT BAUD_RATE    : POSITIVE := 1_000_000;                  -- Shared fixed baud rate for uart_rx and uart_tx
 
     -- 2. Communication Protocol Codes (Header Bits 7:3)
     -- Base opcodes are shifted left by 3 bits to leave room for error flags.
